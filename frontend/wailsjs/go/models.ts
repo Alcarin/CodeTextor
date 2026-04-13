@@ -511,6 +511,8 @@ export namespace models {
 	    updatedAt: number;
 	    config: ProjectConfig;
 	    isIndexing: boolean;
+	    expectedFiles: number;
+	    processedFiles: number;
 	    stats?: ProjectStats;
 	
 	    static createFrom(source: any = {}) {
@@ -526,6 +528,8 @@ export namespace models {
 	        this.updatedAt = source["updatedAt"];
 	        this.config = this.convertValues(source["config"], ProjectConfig);
 	        this.isIndexing = source["isIndexing"];
+	        this.expectedFiles = source["expectedFiles"];
+	        this.processedFiles = source["processedFiles"];
 	        this.stats = this.convertValues(source["stats"], ProjectStats);
 	    }
 	

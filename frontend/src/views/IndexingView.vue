@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, reactive, nextTick } 
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
 import { backend } from '../api/backend';
+import ProgressBar from '../components/ProgressBar.vue';
 import type { IndexingProgress, FilePreview, Project, EmbeddingModelInfo, EmbeddingCapabilities, ProjectStats, IndexedFile } from '../types';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 import { EMBEDDING_DOWNLOAD_PROGRESS_EVENT } from '../constants/events';
@@ -21,8 +22,8 @@ const progress = ref<IndexingProgress>({
 const indexingEnabled = ref(false);
 const manualReindexing = ref(false);
 
-let progressTimer: ReturnType<typeof setInterval> | null = null;
 let downloadEventOff: (() => void) | null = null;
+let progressEventOff: (() => void) | null = null;
 
 // Embedding model catalog state
 const embeddingModels = ref<EmbeddingModelInfo[]>([]);
@@ -815,12 +816,6 @@ const browseExcludeFolder = async () => {
   }
 };
 
-const stopProgressPolling = () => {
-  if (progressTimer) {
-    clearInterval(progressTimer);
-    progressTimer = null;
-  }
-};
 
 const triggerIndexingRun = async (): Promise<boolean> => {
   if (!currentProject.value) {
@@ -852,7 +847,6 @@ const reindexNow = async () => {
   manualReindexing.value = true;
   try {
     await backend.reindexProject(currentProject.value.id);
-    beginProgressPolling();
     await loadProjectStats();
   } catch (error: any) {
     console.error('Failed to re-index project:', error);
@@ -874,63 +868,7 @@ const safeStopIndexing = async () => {
   }
 };
 
-const handleProgressTick = async () => {
-  if (!currentProject.value) {
-    return;
-  }
 
-  try {
-    const latest = await backend.getIndexingProgress(currentProject.value.id);
-    const previousStatus = progress.value.status;
-    progress.value = latest;
-    if (latest.status === 'completed' && previousStatus !== 'completed') {
-      await loadProjectStats();
-    }
-
-    if (latest.status === 'error') {
-      indexingEnabled.value = false;
-      stopProgressPolling();
-      return;
-    }
-
-    if (manualReindexing.value && latest.status !== 'indexing') {
-      manualReindexing.value = false;
-    }
-
-    if (latest.status === 'completed' && indexingEnabled.value) {
-      // TODO: This should be handled by the backend
-      const started = await triggerIndexingRun();
-      if (!started) {
-        indexingEnabled.value = false;
-        await backend.setProjectIndexing(currentProject.value.id, false);
-        stopProgressPolling();
-      }
-    }
-
-    if (!indexingEnabled.value && latest.status === 'idle') {
-      stopProgressPolling();
-    }
-  } catch (error) {
-    console.error('Failed to get indexing progress:', error);
-    indexingEnabled.value = false;
-    stopProgressPolling();
-  }
-};
-
-const beginProgressPolling = () => {
-  if (progressTimer) {
-    clearInterval(progressTimer);
-  }
-
-  const tick = () => {
-    handleProgressTick().catch(error => {
-      console.error('Failed to refresh indexing progress:', error);
-    });
-  };
-
-  tick();
-  progressTimer = setInterval(tick, 500);
-};
 
 /**
  * Enables continuous indexing for the current project.
@@ -954,12 +892,10 @@ const enableContinuousIndexing = async () => {
       await backend.setProjectIndexing(currentProject.value.id, false);
       await refreshCurrentProject();
       indexingEnabled.value = false;
-      stopProgressPolling();
       return;
     }
 
     indexingEnabled.value = true;
-    beginProgressPolling();
   } catch (error) {
     console.error('Failed to enable indexing:', error);
     alert('Failed to enable indexing: ' + (error instanceof Error ? error.message : 'Unknown error'));
@@ -985,7 +921,6 @@ const disableContinuousIndexing = async () => {
 
     await safeStopIndexing();
     indexingEnabled.value = false;
-    stopProgressPolling();
     progress.value = {
       ...progress.value,
       status: 'idle',
@@ -1062,6 +997,47 @@ onMounted(async () => {
     handleDownloadEvent(payload);
   });
 
+  // Listen for real-time indexing progress updates
+  progressEventOff = EventsOn('project:status', (payload: any) => {
+    if (!payload || !payload.projectId || !currentProject.value) return;
+    if (payload.projectId !== currentProject.value.id) return;
+
+    // Map payload back to progress object
+    const previousStatus = progress.value.status;
+    progress.value = {
+      totalFiles: payload.totalFiles,
+      processedFiles: payload.processedFiles,
+      currentFile: payload.currentFile || '',
+      status: payload.status,
+      error: payload.error
+    };
+
+    if (payload.status === 'completed' && previousStatus !== 'completed') {
+      loadProjectStats();
+      fetchIndexedFiles();
+    }
+
+    if (payload.status === 'error') {
+      indexingEnabled.value = false;
+    }
+
+    if (manualReindexing.value && payload.status !== 'indexing') {
+      manualReindexing.value = false;
+    }
+    
+    // Auto-trigger next run if continuous indexing is enabled
+    // This reproduces the logic previously in handleProgressTick
+    const projectId = currentProject.value?.id;
+    if (payload.status === 'completed' && indexingEnabled.value && projectId) {
+      triggerIndexingRun().then(started => {
+        if (!started) {
+          indexingEnabled.value = false;
+          backend.setProjectIndexing(projectId, false);
+        }
+      });
+    }
+  });
+
   await loadEmbeddingCapabilities();
 
   if (!currentProject.value) {
@@ -1090,7 +1066,7 @@ onMounted(async () => {
     progress.value = latest;
 
     if (indexingEnabled.value || latest.status === 'indexing') {
-      beginProgressPolling();
+      // No longer needs beginProgressPolling since we use EventsOn
     }
 
     await fetchFilePreviews();
@@ -1106,10 +1082,19 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('click', handleWindowClick);
   }
-  stopProgressPolling();
   if (downloadEventOff) {
     downloadEventOff();
     downloadEventOff = null;
+  }
+  // All progress listeners are automatically cleaned up if we returned them from EventsOn,
+  // but Wails' EventsOn (runtime) usually requires explicit cleanup if we saved the off function.
+  // Assuming EventsOn returns a cleanup function as seen in previous log snippets.
+  if ((window as any).progressOff) {
+    (window as any).progressOff();
+  }
+  if (progressEventOff) {
+    progressEventOff();
+    progressEventOff = null;
   }
 });
 
@@ -1136,7 +1121,6 @@ watch(currentProject, async (project, previous) => {
 
         await applyProjectConfigValues(refreshedProject);
         indexingEnabled.value = refreshedProject.isIndexing;
-        stopProgressPolling();
         progress.value = {
           totalFiles: 0,
           processedFiles: 0,
@@ -1144,10 +1128,10 @@ watch(currentProject, async (project, previous) => {
           status: 'idle'
         };
 
-        // If indexing is enabled, start polling
-        if (indexingEnabled.value) {
-          beginProgressPolling();
+        if (indexingEnabled.value || refreshedProject.isIndexing) {
+           // We no longer need to start polling here
         }
+
         await fetchFilePreviews();
       } finally {
         isInitializing.value = false;
@@ -1160,7 +1144,6 @@ watch(currentProject, async (project, previous) => {
     projectRootPath.value = '/';
     gitignorePatterns.value = [];
     indexingEnabled.value = false;
-    stopProgressPolling();
     progress.value = {
       totalFiles: 0,
       processedFiles: 0,
@@ -1313,12 +1296,11 @@ watch(selectedEmbeddingModelId, async modelId => {
             </label>
           </div>
         </div>
-        <div class="progress-bar global">
-          <div
-            class="progress-fill"
-            :style="{ width: `${progressPercentage}%` }"
-          ></div>
-        </div>
+        <ProgressBar 
+          :progress="progressPercentage" 
+          :is-indexing="isIndexing"
+          height="12px"
+        />
         <div class="global-progress-meta">
           <template v-if="progress.totalFiles > 0">
             <span>{{ progressPercentage }}% complete</span>
@@ -1738,10 +1720,12 @@ watch(selectedEmbeddingModelId, async modelId => {
         {{ selectedEmbeddingModel?.displayName || 'model' }}
         <span v-if="downloadStage"> — {{ downloadStage }}</span>
       </p>
-      <p v-if="downloadHasTotal" class="download-percent">{{ downloadPercent }}%</p>
-      <div class="download-progress" :class="{ indeterminate: !downloadHasTotal }">
-        <span :style="downloadHasTotal ? { width: `${downloadPercent}%` } : {}"></span>
-      </div>
+      <ProgressBar 
+        :progress="downloadHasTotal ? downloadPercent : 100" 
+        :is-indexing="!downloadHasTotal || isDownloadingModel"
+        height="12px"
+        :show-text="downloadHasTotal"
+      />
     </div>
   </div>
 </template>
@@ -2546,19 +2530,6 @@ watch(selectedEmbeddingModelId, async modelId => {
   background: #5a6268;
 }
 
-.progress-bar {
-  height: 24px;
-  background: #1e1e1e;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid #3e3e42;
-}
-
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #007acc 0%, #00a8ff 100%);
-  transition: width 0.3s ease;
-}
 
 .project-metrics {
   display: grid;
@@ -2645,42 +2616,6 @@ watch(selectedEmbeddingModelId, async modelId => {
   font-size: 1rem;
 }
 
-.download-progress {
-  width: 100%;
-  height: 6px;
-  background: #2f3136;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.download-progress span {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #7c6bff, #9f95ff);
-  transition: width 0.2s ease;
-}
-
-.download-progress.indeterminate span {
-  width: 40%;
-  animation: download-progress-indeterminate 1.2s linear infinite;
-}
-
-.download-percent {
-  margin: 0 0 0.5rem 0;
-  color: #cfd2f5;
-  font-weight: 600;
-}
-
-@keyframes download-progress-indeterminate {
-  0% {
-    margin-left: -40%;
-  }
-  100% {
-    margin-left: 100%;
-  }
-}
 .dashboard-controls {
   display: grid;
   grid-template-columns: 1fr 200px;

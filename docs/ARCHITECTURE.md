@@ -74,6 +74,7 @@ Configuration & Storage Root:
 ```
 
 **Implementation Details:**
+
 - Each per-project database is created automatically on project creation.
 - OS-Specific Roots:
   - Windows: `%LOCALAPPDATA%\codetextor`
@@ -88,6 +89,7 @@ Configuration & Storage Root:
 - **WAL Mode**: Project databases use Write-Ahead Logging to support concurrent read/write operations during heavy indexing.
 
 **Benefits:**
+
 - Projects are portable (copy `.db` + config entry)
 - No risk of cross-contamination
 - Each project can have different indexing parameters
@@ -108,8 +110,6 @@ Configuration & Storage Root:
   - **PriorityNormal (1)**: Default for initial project indexing and startup sync.
   - **PriorityLow (0)**: Background file-watcher updates during active editing.
 
-
-
 ---
 
 ## Core Subsystems
@@ -119,16 +119,18 @@ Configuration & Storage Root:
 **Purpose:** Abstract multi-project support as a tenant system.
 
 **Key Concepts:**
+
 - Projects are configuration containers, not tied to single directory
 - Each project defines its own include/exclude paths (can span multiple directories)
 - Selection state and indexing state managed in database (not localStorage) for consistency
 - Auto-selection fallback when current project deleted
 
 **Why database-based state?**
+
 - Single source of truth accessible from frontend and backend
 - Survives project deletion (auto-selects next available)
 - Transactional consistency (only one selected at a time)
-- Persistent indexing state survives app restarts
+- Persistent indexing state (is_indexing flag and progress counters) survives app restarts
 - No desync between UI and backend state
 
 ### 2. Semantic Chunking Engine
@@ -136,12 +138,14 @@ Configuration & Storage Root:
 **Purpose:** Transform raw code into semantically meaningful retrieval units.
 
 **Design Principles:**
+
 - **Tree-sitter Parsing**: Language-agnostic AST extraction with 11+ language support
 - **Semantic Boundaries**: Chunks align with code structure (functions, classes, modules)
 - **Context Enrichment**: Attach file/package info, merge comments, include metadata headers
 - **Adaptive Sizing**: Split large chunks toward ~400 tokens (hard max 800), merge small ones (<100 tokens)
 
 **Why not simple line-based chunking?**
+
 - Semantic units preserve logical context
 - Better embedding quality (complete thoughts vs arbitrary splits)
 - Enables accurate code navigation (jump to function definition)
@@ -173,7 +177,7 @@ The semantic chunking system consists of three main components:
    - Token estimation (~1 token per 4 characters)
    - Adaptive merge/split logic with enrichment overhead accounting
 
-3. **Semantic Chunker** (`backend/internal/chunker/semantic_chunker.go`)
+4. **Semantic Chunker** (`backend/internal/chunker/semantic_chunker.go`)
    - Public API for chunking: `ChunkFile(filePath, source) -> []CodeChunk`
    - Complete pipeline: Parse → Enrich → Merge → Split
    - Configurable via `ChunkConfig`:
@@ -186,6 +190,7 @@ The semantic chunking system consists of three main components:
 **Indexer Integration:**
 
 The indexer (`backend/pkg/indexing/indexer.go`) uses semantic chunking with intelligent change detection:
+
 - **Hash-based change detection**: Computes SHA-256 hash of file content using `utils.ComputeHash()`
 - **Skip unchanged files**: Compares current hash + mtime with database records to avoid re-indexing
 - Checks if file is supported via `semanticChunker.IsSupported()`
@@ -200,12 +205,14 @@ The indexer (`backend/pkg/indexing/indexer.go`) uses semantic chunking with inte
 **Purpose:** Enable semantic code search without external services.
 
 **Design Decisions:**
+
 - **SQLite-vec Extension**: Embedded vector search, no separate database
 - **Per-Project Indexes**: Complete isolation between codebases
 - **Incremental Updates**: Only re-index changed files (hash + mtime tracking)
 - **Semantic search path**: The `Search` endpoint embeds the query, then performs cosine similarity over stored embeddings (currently brute-force within the project DB). Future work can swap this for sqlite-vec indexes.
 
 **Why SQLite-vec vs dedicated vector DB?**
+
 - Embedded: No separate server to manage
 - Portable: Single `.db` file per project
 - Proven: SQLite reliability + vector search capabilities
@@ -216,17 +223,20 @@ The indexer (`backend/pkg/indexing/indexer.go`) uses semantic chunking with inte
 **Purpose:** Expose code intelligence to external tools via standard protocol.
 
 **Architecture Goals:**
+
 - **Protocol-First**: MCP standard ensures compatibility with any MCP client
 - **Project-Scoped**: Every API call requires explicit `projectId` parameter
 - **Resource-Bounded**: Configurable limits prevent resource exhaustion
 - **Path-Validated**: Enforce include path boundaries for security
 
 **Why MCP vs custom API?**
+
 - Standard protocol means broad IDE/tool support
 - No vendor lock-in
 - Community-driven protocol evolution
 
 **Implementation (current):**
+
 - Streamable HTTP transport using `modelcontextprotocol/go-sdk` with a shared server instance plus per-project bound servers resolved from `/mcp/<projectId>` URLs (calls without projectId are rejected)
 - Persisted config (host, port, protocol, autostart, max connections) stored in the config DB; optional auto-start on app launch
 - Status + tools telemetry emitted every 2s (`mcp:status`, `mcp:tools`) so the Vue MCP view can display uptime, active connections, total requests, and enablement
@@ -259,6 +269,7 @@ sequenceDiagram
 ```
 
 **Key Architectural Decisions:**
+
 - **Asynchronous Decoupling**: CPU tasks (parsing) and GPU tasks (embedding) run in separate worker pools.
 - **Explicit Backpressure (RAM Protection)**: The pipeline prevents OOM on super-massive files by capping `tokenChan` buffer sizes to `batchSize * 2`. Fast CPU workers block when the buffer fills, dynamically syncing to the tokenizer/GPU speed.
 - **Single-Threaded Tokenization**: Due to the non-thread-safe nature of internal CGO-bound NLP BPE tokenizers, the tokenization stage (`tokenizerWorker`) is locked to a single goroutine. This guarantees absolute stability and eliminates C++ panics (Tokenization Timeout/Data Races).
@@ -285,6 +296,7 @@ Return chunks with metadata
 ```
 
 **Key Decisions:**
+
 - Explicit projectId prevents accidental cross-project queries
 - Path validation ensures results stay within configured scope
 - Byte caps prevent unbounded responses
@@ -345,6 +357,7 @@ Return chunks with metadata
    - Grid/table view toggle for project lists
 
 **Component Guidelines:**
+
 - Each component has JSDoc header explaining purpose
 - All functions documented with input/output types
 - CSS scoped to component to prevent leaks
@@ -373,6 +386,7 @@ User Opens File → OutlineView.vue
 ### Key Components
 
 **Backend:**
+
 - `backend/internal/chunker/query_parser.go`: Dynamic engine using TOML-defined Tree-sitter queries.
   - Extracts symbols with parent-child relationships and rich metadata.
   - Languages: Go, Python, Java, TypeScript, JavaScript, HTML, CSS, Markdown, PHP, Rust, Kotlin, Swift, Dart, C, C++, C#, Bash, PowerShell.
@@ -383,6 +397,7 @@ User Opens File → OutlineView.vue
   - Tables: `outline_nodes(file_id, parent_id, ...)` + `outline_metadata(file_id, updated_at)`
 
 **Frontend:**
+
 - `frontend/src/views/OutlineView.vue`: Main outline browser
   - File tree navigation with outline loading
   - No depth limit (removed in favor of expand/collapse)
@@ -395,6 +410,7 @@ User Opens File → OutlineView.vue
 ### Parser Implementations
 
 #### Markdown Parser
+
 - **Hierarchy**: Heading levels (h1-h6) create parent-child relationships
   - Example: `## Section` is child of preceding `# Title`
 - **Code Blocks**: Assigned to containing heading
@@ -403,6 +419,7 @@ User Opens File → OutlineView.vue
   - Enables correct containment detection in outline builder
 
 #### Vue Parser
+
 - **Sections**: `<template>`, `<script>`, `<style>` as root symbols.
 - **Delegation**: Each section is dynamically delegated to the appropriate parser (HTML/JS/CSS/TS) via the `SubLanguageManager`.
 - **Automatic Sub-Language Hook**: Uses the dynamic `QueryParser` registry to resolve the correct engine for each block based on the `lang` attribute or default heuristics.
@@ -410,10 +427,12 @@ User Opens File → OutlineView.vue
 - **Hierarchy Preservation**: Root sections act as parents; nested elements maintain the internal hierarchy of their respective languages.
 
 #### JSX/TSX Parsers
+
 - **React Support**: Extracts components and structural elements from JSX and TSX files.
 - **Hierarchical Outline**: Preserves the nesting of JSX elements for accurate navigation.
 
 #### HTML/CSS Parsers
+
 - **All Tags**: Extracts all HTML elements (not just semantic tags)
 - **Attributes**: Stored in `Signature` field for reference
 - **Nesting**: Full parent-child relationships preserved
@@ -436,6 +455,7 @@ When **Continuous Indexing** is enabled:
    - Vector database
 
 **Implementation:**
+
 - `backend/pkg/indexing/indexer.go`:
   - `debounceFileUpdate()`: 10s timer per file
   - `storeOutlineForFile()`: Parse and persist outline
@@ -444,15 +464,19 @@ When **Continuous Indexing** is enabled:
 ### Design Decisions
 
 **Q: Why cache outlines in database vs. compute on-demand?**
+
 - **A**: Parsing large files (1000+ lines) can take 50-100ms. Caching enables instant outline display while continuous indexing keeps it current.
 
 **Q: Why 10 second debounce instead of immediate updates?**
+
 - **A**: Balance between freshness and performance. 10s allows batch edits without spamming parser/database, yet feels responsive enough for typical coding workflow.
 
 **Q: Why match parents by line range instead of just name?**
+
 - **A**: Duplicate names are common (multiple `div`, `function`, etc.). Line containment ensures correct parent even with naming conflicts.
 
 **Q: Why separate outlining from chunking?**
+
 - **A**: Different purposes. Chunking creates semantic embedding units for RAG. Outlining provides navigation structure. Keeping separate allows independent evolution.
 
 ---
@@ -518,6 +542,7 @@ User Selects File → ChunksView.vue
 ### Key Components
 
 **Backend:**
+
 - `backend/pkg/services/project_service.go`: `GetFileChunks()` API method
   - Resolves file ID from path
   - Queries chunks table with semantic metadata
@@ -527,6 +552,7 @@ User Selects File → ChunksView.vue
   - Retrieves all semantic metadata fields
 
 **Frontend:**
+
 - `frontend/src/views/ChunksView.vue`: Main chunks browser
   - File tree navigation with chunk loading
   - Displays chunk count and statistics per file
@@ -543,6 +569,7 @@ User Selects File → ChunksView.vue
 ### Chunk Metadata
 
 Each chunk includes rich semantic metadata:
+
 - **Location**: line_start, line_end, char_start, char_end
 - **Language**: Programming language identifier
 - **Symbol**: symbol_name, symbol_kind (function, class, method, etc.)
@@ -557,12 +584,15 @@ Each chunk includes rich semantic metadata:
 ### Design Decisions
 
 **Q: Why show both enriched content and source code?**
+
 - **A**: Enriched content includes metadata headers and context for better embeddings. Source code shows the original file content. Developers need to see both to understand chunking behavior.
 
 **Q: Why store chunks in database instead of computing on-demand?**
+
 - **A**: Chunks are already created during indexing for embedding generation. Storing them enables inspection, debugging chunking strategies, and potential future features like chunk-level search.
 
 **Q: Why normalize with file_id foreign key (Migration 000006)?**
+
 - **A**: Reduces duplication (file paths stored once), enables CASCADE deletes, improves query performance, and maintains referential integrity across chunks/symbols/outlines.
 
 ---
@@ -572,12 +602,14 @@ Each chunk includes rich semantic metadata:
 Real-time metrics about indexed projects, available both per-project and as cumulative aggregates.
 
 **Backend:**
+
 - `VectorStore.GetStats()`: Queries database for counts (files, chunks, symbols), database size, last indexed timestamp
-- `ProjectService.GetProjectStats(projectID)`: Per-project stats with indexing progress
+- `ProjectService.GetProjectStats(projectID)`: Calculates and returns project statistics. If the project is not actively indexing in memory, it falls back to the `expected_files` and `processed_files` persisted in the metadata table to ensure accurate progress reporting.
 - `ProjectService.GetAllProjectsStats()`: Aggregates stats across all projects
 - Exposed via Wails: `App.GetProjectStats()` and `App.GetAllProjectsStats()`
 
 **Frontend:**
+
 - Footer (`App.vue`): Shows cumulative stats across all projects (updates every 5s)
 - Stats View: Displays detailed per-project metrics with manual refresh
 
@@ -590,12 +622,14 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 ### Why Wails?
 
 **Requirements:**
+
 - Native performance (parsing large codebases)
 - Cross-platform (Linux, macOS, Windows)
 - Modern UI capabilities
 - Single binary distribution
 
 **Alternatives Considered:**
+
 - Electron: Too heavy, not truly native
 - Tauri: Rust complexity, less mature ecosystem
 - Web server + browser: Extra complexity, no offline-first guarantee
@@ -605,12 +639,14 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 ### Why SQLite?
 
 **Requirements:**
+
 - Embedded (no separate database server)
 - Reliable (codebases are critical data)
 - Cross-platform
 - Extensible (vector search capability)
 
 **Alternatives Considered:**
+
 - PostgreSQL + pgvector: Requires separate server, overkill for local-first
 - Standalone vector DB (Chroma, Qdrant): Separate service to manage
 - File-based JSON: No query capabilities, poor performance
@@ -620,12 +656,14 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 ### Why golang-migrate?
 
 **Requirements:**
+
 - Schema evolution as app develops
 - Embedded migrations (no external files at runtime)
 - Version tracking
 - Rollback capability
 
 **Alternatives Considered:**
+
 - Custom migration system: Reinventing the wheel, error-prone
 - No migrations: Manual schema updates, data loss risk
 
@@ -640,6 +678,7 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 **Threat:** Malicious or accidental access to files outside project scope.
 
 **Mitigation:**
+
 - Each project defines include path allowlist
 - All file operations validate paths against allowlist
 - Directory traversal prevention (`..` not allowed)
@@ -650,6 +689,7 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 **Threat:** Data leakage between projects.
 
 **Mitigation:**
+
 - Separate SQLite-vec database per project
 - MCP API requires explicit projectId (no default project)
 - Queries fail if projectId invalid/missing
@@ -660,6 +700,7 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 **Threat:** Resource exhaustion from large queries.
 
 **Mitigation:**
+
 - Configurable byte caps per project
 - Top-k result limits
 - Per-project request throttling
@@ -679,17 +720,20 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 ### Optimization Strategies
 
 **Parsing:**
+
 - Tree-sitter native parsers (C bindings)
 - Parallel file processing per project (semaphore-limited to 10 concurrent operations)
 - Incremental updates (SHA-256 hash-based change detection + mtime comparison)
 - File ID caching to reduce database lookups
 
 **Indexing:**
+
 - Batch vector insertions
 - Per-project goroutines (no global lock)
 - Configurable chunk size (balance granularity vs volume)
 
 **Retrieval:**
+
 - SQLite-vec optimized indexes
 - Path filters applied before similarity search
 - Result pagination for large matches
@@ -708,6 +752,7 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 4. **Plugin System**: User-defined chunking strategies or embedding models
 
 **Why not now?**
+
 - Focus on core functionality first
 - Avoid premature abstraction
 - Validate use cases before extending
@@ -751,5 +796,4 @@ These principles guide all implementation decisions and should be preserved as t
 
 ---
 
-**Last Updated:** 2026-04-09
-**Version:** 0.3.0-dev
+**Last Updated:** 2026-04-13

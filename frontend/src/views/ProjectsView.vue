@@ -28,7 +28,7 @@ const showProjectForm = ref<boolean>(false);
 const showDeleteConfirm = ref<boolean>(false);
 const projectToDelete = ref<Project | null>(null);
 const projectToEdit = ref<Project | null>(null);
-const viewMode = ref<'grid' | 'table'>('grid'); // Default to grid view
+const viewMode = ref<'grid' | 'table'>((localStorage.getItem('codetextor_projects_view_mode') as 'grid' | 'table') || 'grid');
 const showSettingsModal = ref<boolean>(false);
 const runtimeSettings = ref<ONNXRuntimeSettings | null>(null);
 const runtimePathInput = ref<string>('');
@@ -387,6 +387,42 @@ onMounted(() => {
   // Listen for runtime download progress
   EventsOn('runtime_download_progress', (p: any) => {
     runtimeDownloadProgress.value = p;
+  });
+
+  // Listen for real-time indexing progress updates
+  EventsOn('project:status', (payload: any) => {
+    if (!payload || !payload.projectId) return;
+
+    const index = projects.value.findIndex(prj => prj.id === payload.projectId);
+    if (index !== -1) {
+      // Update progress and status fields
+      const p = projects.value[index];
+      p.isIndexing = payload.status === 'indexing';
+      
+      if (!p.stats) {
+        // Initialize with default values if stats don't exist
+        p.stats = {
+          totalFiles: payload.totalFiles,
+          totalChunks: 0,
+          totalSymbols: 0,
+          databaseSize: 0,
+          indexingProgress: 0,
+          lastIndexedAtUnix: 0,
+          embeddingModels: []
+        } as any; // Using any for synthetic initialization
+      }
+      
+      // Update the reactive stats object
+      if (p.stats) {
+        p.stats.totalFiles = payload.totalFiles;
+        p.stats.indexingProgress = payload.totalFiles > 0 ? (payload.processedFiles / payload.totalFiles) : 0;
+        
+        // Update last indexed time if completed
+        if (payload.status === 'completed') {
+          p.stats.lastIndexedAtUnix = Math.floor(Date.now() / 1000);
+        }
+      }
+    }
   });
 });
 </script>

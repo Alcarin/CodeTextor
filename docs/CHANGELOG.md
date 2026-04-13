@@ -10,9 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+- **Indexing Progress Persistence**: Processed and expected file counts are now persisted in the project-specific SQLite database. This ensures that the indexing progress bar remains accurate and persistent in the project list across application restarts and reloads.
+- **Persistent View Mode**: Implemented `localStorage` persistence for the project view mode (`grid` vs `table`). The application now remembers the user's last chosen view preference globally.
+
+### Changed
+
+- **Project Card UI Optimization**: Refactored the `ProjectCard` layout using Flexbox to ensure consistent vertical alignment. Action buttons are now always anchored to the bottom of the card, regardless of description length.
+- **Project Card Metadata Refinement**: Removed redundant "ID" and "Database" rows from the project cards to reduce visual noise and highlight relevant project information.
+- **Improved Progress Visualization**: Relocated the progress bar from the card header to the technical details section. Added a textual status label ("Indexed" or "Indexing") next to the bar to match the overall design system.
 - **Indexing Pipeline Telemetry**: Introduced highly granular logging to explicitly time hardware boundaries, separating "Tree-sitter Parsing" durations from "GPU Inference" speeds to pinpoint long-running file parsing bottlenecks.
 
 ### Changed
+
 - **Robust Pipeline Backpressure**: Hardened the multi-stage system by sizing `tokenChan` buffers explicitly to `batchSize * 2`. This creates natural suspension for CPU thread workers, guaranteeing RAM safety (Zero-OOM) during the chunking of monolithic files.
 - **Safe Eco-Mode Shutdown**: Implemented `PendingWork() == 0` validation for unloading models. Graceful closure defers channel lifecycle termination to the Garbage Collector, formally eliminating unrecoverable `send on closed channel` panics during heavy Wails shutdown/eco-mode execution.
 - **Deterministic Tokenization**: Bound the embedding `tokenizerWorker` to a single isolated goroutine. While this causes a serialization bottleneck on extreme batch dimensions, it eradicates index-out-of-range C-pointer race conditions seen in the `sugarme` BPE concurrent routines format, permanently addressing background timeout fatal crashes.
@@ -39,12 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Swift Support**: Added full support for parsing and chunking Swift 5.x/6.0 files (.swift), including classes, structs, enums, protocols, actors, extensions, and more.
 - **"Source-First" Grammar Standard**: Transitioned to a local-first management strategy for Tree-sitter grammars. Sources are now stored directly in the repository under `vendor_grammar/<lang>/sources/`, eliminating build-time network dependencies and ensuring total reproducibility.
 - **Enhanced `fix_vendor.ps1` (Global CLI Support)**: Significant improvements to the vendor maintenance script. It now prefers the global `tree-sitter` CLI for generation, features zero-config automatic `node_modules` cleanup, and handles intelligent patching of internal Go bindings.
-- **Dart Support**: Added full support for parsing and chunking Dart files (.dart). 
+- **Dart Support**: Added full support for parsing and chunking Dart files (.dart).
 - **Kotlin Support**: Added full support for parsing and chunking Kotlin files (.kt, .kts).
 - **Manual Vendor Hydration**: Enhanced `fix_vendor.ps1` with a strategy to manually download and configure tree-sitter grammars (e.g., Kotlin) that lack standard Go module structures.
 - **Rust Support**: Added full support for parsing and chunking Rust files (.rs).
 - **C, C++ and C# Support**: Added full support for parsing and chunking C (.c, .h), C++ (.cpp, .hpp, .cc, .cxx, .hh) and C# (.cs) files.
-- **Java Support**: Added full support for parsing and chunking Java files (.java). 
+- **Java Support**: Added full support for parsing and chunking Java files (.java).
 - **React Support (JSX/TSX)**: Added full support for parsing and chunking React files.
 - **Indexing Management Overhaul**: Significant updates to the Indexing tab to improve management and verification of the index scope.
   - **Automated Filtering**: Removed manual extension selection; indexing scope is now automatically managed via parser TOML configurations.

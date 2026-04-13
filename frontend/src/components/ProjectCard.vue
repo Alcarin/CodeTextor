@@ -6,6 +6,7 @@
 
 <script setup lang="ts">
 import type { Project } from '../types';
+import ProgressBar from './ProgressBar.vue';
 
 interface Props {
   project: Project;
@@ -73,12 +74,14 @@ const formatDate = (date?: Date | number | string): string => {
     <!-- Project details -->
     <div class="project-details">
       <div class="detail-row">
-        <span class="detail-label">ID:</span>
-        <code class="detail-value">{{ project.id }}</code>
-      </div>
-      <div class="detail-row">
-        <span class="detail-label">Database:</span>
-        <code class="detail-value db-path">indexes/project-{{ project.id }}.db</code>
+        <span class="detail-label">{{ project.isIndexing ? 'Indexing' : 'Indexed' }}:</span>
+        <div class="detail-value progress-container">
+          <ProgressBar 
+            :progress="(project.stats?.indexingProgress || 0) * 100" 
+            :is-indexing="project.isIndexing"
+            height="6px"
+          />
+        </div>
       </div>
       <div class="detail-row">
         <span class="detail-label">Root:</span>
@@ -88,9 +91,9 @@ const formatDate = (date?: Date | number | string): string => {
         <span class="detail-label">Created:</span>
         <span class="detail-value">{{ formatDate(project.createdAt) }}</span>
       </div>
-      <div class="detail-row" v-if="project.stats">
+      <div class="detail-row" v-if="project.stats && project.stats.lastIndexedAtUnix">
         <span class="detail-label">Last Indexed:</span>
-        <span class="detail-value">{{ formatDate(project.stats.lastIndexedAt) }}</span>
+        <span class="detail-value">{{ formatDate(project.stats.lastIndexedAtUnix) }}</span>
       </div>
     </div>
 
@@ -127,6 +130,9 @@ const formatDate = (date?: Date | number | string): string => {
   padding: 1.5rem;
   transition: all 0.2s ease;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 .project-card:hover {
@@ -184,11 +190,17 @@ const formatDate = (date?: Date | number | string): string => {
   color: #858585;
   font-size: 0.9rem;
   line-height: 1.4;
+  /* Truncate to 3 lines */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .project-details {
   padding: 1rem 0;
-  margin-bottom: 1rem;
+  margin-top: auto;
 }
 
 .detail-row {
@@ -213,6 +225,13 @@ const formatDate = (date?: Date | number | string): string => {
   color: #d4d4d4;
   font-family: 'Courier New', monospace;
   word-break: break-all;
+  flex: 1;
+}
+
+.progress-container {
+  display: flex;
+  align-items: center;
+  margin-top: 0.2rem;
 }
 
 .detail-value.db-path {

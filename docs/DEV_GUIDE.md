@@ -290,6 +290,8 @@ Migrations are embedded in the binary and run automatically:
 * `000004_extend_chunks_metadata`: Added 11 semantic metadata fields to chunks table (language, symbol_name, symbol_kind, parent, signature, visibility, package_name, doc_string, token_count, is_collapsed, source_code)
 * `000005_unique_chunks_constraint`: Added unique constraint on chunks (file_id, line_start, line_end) to prevent duplicate chunks
 * `000006_normalize_schema`: Major schema normalization - replaced path-based references with integer file IDs, added foreign keys, created chunk_symbols mapping table, restructured outline storage
+* `000014_refine_chunk_unique_constraint`: Optimized uniqueness for chunks using byte-level character offsets (`char_start`, `char_end`) to handle multi-part chunks.
+* `000016_add_indexing_progress_persistence`: Added `expected_files` and `processed_files` to the `project_meta` table to allow progress tracking across app restarts.
 
 ---
 
@@ -461,6 +463,7 @@ All endpoints must:
 * Avoid global state except for user settings and cache.
 * Use composition API / hooks for business logic separation.
 * All UI strings in English.
+* **UI Persistence**: Save global non-sensitive preferences (like list vs. grid view) in `localStorage`. Core project state must remain in the backend database.
 * Document every component with JSDoc block at the top.
 
 ```ts
@@ -564,4 +567,5 @@ To prevent conflicts between a production/stable instance and a development inst
 ---
 
 **End of Document**
-*(This file should be stored as `/docs/DEV_GUIDE.md` and used as the canonical reference for human and AI contributors.)*
+**Last Updated:** 2026-04-13
+**Version:** 1.1

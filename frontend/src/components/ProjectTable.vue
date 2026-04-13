@@ -6,6 +6,7 @@
 
 <script setup lang="ts">
 import type { Project } from '../types';
+import ProgressBar from './ProgressBar.vue';
 
 interface Props {
   projects: Project[];
@@ -27,6 +28,7 @@ const emit = defineEmits<Emits>();
 const formatDate = (date?: Date | number | string): string => {
   if (!date) return 'Never';
 
+  // Handle Unix timestamps (seconds)
   const timestamp = typeof date === 'number' ? date * 1000 : date;
   const now = new Date();
   const target = new Date(timestamp);
@@ -54,7 +56,7 @@ const formatDate = (date?: Date | number | string): string => {
         <tr>
           <th>Status</th>
           <th>Name</th>
-          <th>ID</th>
+          <th>Progress</th>
           <th>Created</th>
           <th>Last Indexed</th>
           <th>Actions</th>
@@ -80,9 +82,17 @@ const formatDate = (date?: Date | number | string): string => {
               <strong>{{ project.name }}</strong>
             </div>
           </td>
-          <td class="id-cell"><code>{{ project.id }}</code></td>
+          <td class="progress-cell">
+            <ProgressBar 
+              :progress="(project.stats?.indexingProgress || 0) * 100" 
+              :is-indexing="project.isIndexing"
+              height="6px"
+            />
+          </td>
           <td class="date-cell">{{ formatDate(project.createdAt) }}</td>
-          <td class="date-cell">{{ project.stats ? formatDate(project.stats.lastIndexedAt) : 'Never' }}</td>
+          <td class="date-cell">
+            {{ (project.stats && project.stats.lastIndexedAtUnix) ? formatDate(project.stats.lastIndexedAtUnix) : 'Never' }}
+          </td>
           <td class="actions-cell">
             <div class="table-actions">
               <button
@@ -201,13 +211,9 @@ const formatDate = (date?: Date | number | string): string => {
   gap: 0.5rem;
 }
 
-.id-cell code {
-  background: #1e1e1e;
-  padding: 0.25rem 0.5rem;
-  border-radius: 3px;
-  color: #4ec9b0;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
+.progress-cell {
+  min-width: 150px;
+  max-width: 250px;
 }
 
 .date-cell {

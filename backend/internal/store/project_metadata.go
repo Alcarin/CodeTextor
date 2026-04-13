@@ -56,17 +56,19 @@ func LoadProjectMetadata(dbPath string) (*models.Project, error) {
 		name        string
 		description string
 		configJSON  string
-		isIndexing  int
-		createdAt   int64
-		updatedAt   int64
+		isIndexing     int
+		expectedFiles  int32
+		processedFiles int32
+		createdAt      int64
+		updatedAt      int64
 	)
 	row := db.QueryRow(`
-		SELECT id, name, description, config_json, is_indexing, created_at, updated_at
+		SELECT id, name, description, config_json, is_indexing, expected_files, processed_files, created_at, updated_at
 		FROM project_meta WHERE id = ?
 	`, projectID)
 
 	var id string
-	if err := row.Scan(&id, &name, &description, &configJSON, &isIndexing, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&id, &name, &description, &configJSON, &isIndexing, &expectedFiles, &processedFiles, &createdAt, &updatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("project metadata not found for %s", projectID)
 		}
@@ -83,9 +85,11 @@ func LoadProjectMetadata(dbPath string) (*models.Project, error) {
 		Name:        name,
 		Description: description,
 		Config:      config,
-		CreatedAt:   createdAt,
-		UpdatedAt:   updatedAt,
-		IsIndexing:  isIndexing == 1,
+		CreatedAt:      createdAt,
+		UpdatedAt:      updatedAt,
+		IsIndexing:     isIndexing == 1,
+		ExpectedFiles:  expectedFiles,
+		ProcessedFiles: processedFiles,
 	}
 
 	return project, nil
@@ -113,16 +117,18 @@ func saveProjectMetadataWithDB(db *sql.DB, project *models.Project) error {
 	}
 
 	_, err = db.Exec(`
-		INSERT INTO project_meta (id, name, description, config_json, is_indexing, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO project_meta (id, name, description, config_json, is_indexing, expected_files, processed_files, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			description = excluded.description,
 			config_json = excluded.config_json,
 			is_indexing = excluded.is_indexing,
+			expected_files = excluded.expected_files,
+			processed_files = excluded.processed_files,
 			created_at = project_meta.created_at,
 			updated_at = excluded.updated_at
-	`, project.ID, project.Name, project.Description, string(configBytes), boolToInt(project.IsIndexing), project.CreatedAt, project.UpdatedAt)
+	`, project.ID, project.Name, project.Description, string(configBytes), boolToInt(project.IsIndexing), project.ExpectedFiles, project.ProcessedFiles, project.CreatedAt, project.UpdatedAt)
 
 	if err != nil {
 		return fmt.Errorf("failed to upsert project metadata: %w", err)

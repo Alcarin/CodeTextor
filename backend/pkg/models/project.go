@@ -41,6 +41,12 @@ type Project struct {
 	// This state is persisted in the database
 	IsIndexing bool `json:"isIndexing"`
 
+	// ExpectedFiles is the total number of files scanned in the last indexing run
+	ExpectedFiles int32 `json:"expectedFiles"`
+
+	// ProcessedFiles is the number of files actually indexed in the last run
+	ProcessedFiles int32 `json:"processedFiles"`
+
 	// Stats contains current project statistics (not persisted in config DB)
 	Stats *ProjectStats `json:"stats,omitempty"`
 }

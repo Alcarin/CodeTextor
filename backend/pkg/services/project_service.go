@@ -376,6 +376,17 @@ func (s *ProjectService) ListProjects() ([]*models.Project, error) {
 			log.Printf("Failed to attach embedding model to %s: %v", project.ID, err)
 			continue
 		}
+
+		// Hydrate statistics and indexing status
+		stats, err := s.GetProjectStats(project.ID)
+		if err == nil && stats != nil {
+			project.Stats = stats
+			// Sync overall indexing state
+			project.IsIndexing = stats.IsIndexing
+		} else if err != nil {
+			log.Printf("Failed to load stats for project %s: %v", project.ID, err)
+		}
+
 		projects = append(projects, project)
 	}
 
@@ -2476,12 +2487,17 @@ func (s *ProjectService) GetProjectStats(projectID string) (*models.ProjectStats
 		return nil, fmt.Errorf("failed to get stats: %w", err)
 	}
 
-	// Check if the project is currently indexing
+	// Check if the project is currently indexing or has recent progress in RAM
 	progress, found := s.indexerManager.GetIndexingProgress(projectID)
-	if found && progress.Status == models.IndexingStatusIndexing {
-		stats.IsIndexing = true
+	if found {
+		stats.IsIndexing = progress.Status == models.IndexingStatusIndexing
 		if progress.TotalFiles > 0 {
 			stats.IndexingProgress = float64(progress.ProcessedFiles) / float64(progress.TotalFiles)
+		}
+	} else {
+		// Fallback to persisted progress from database metadata
+		if project.ExpectedFiles > 0 {
+			stats.IndexingProgress = float64(project.ProcessedFiles) / float64(project.ExpectedFiles)
 		}
 	}
 

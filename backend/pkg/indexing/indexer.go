@@ -113,8 +113,9 @@ func NewIndexer(project *models.Project, vectorStore *store.VectorStore, client 
 
 func (i *Indexer) setProgressStatus(status models.IndexingStatus) {
 	i.progressMu.Lock()
-	defer i.progressMu.Unlock()
 	i.progress.Status = status
+	i.progressMu.Unlock()
+	i.emitStatusUpdate()
 }
 
 func (i *Indexer) setProgressCurrentFile(filePath string) {
@@ -125,8 +126,9 @@ func (i *Indexer) setProgressCurrentFile(filePath string) {
 
 func (i *Indexer) setProgressError(err string) {
 	i.progressMu.Lock()
-	defer i.progressMu.Unlock()
 	i.progress.Error = err
+	i.progressMu.Unlock()
+	i.emitStatusUpdate()
 }
 
 func (i *Indexer) GetProgress() models.IndexingProgress {
@@ -152,10 +154,19 @@ func (i *Indexer) GetProgress() models.IndexingProgress {
 func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	i.isInitialScan = true
 	i.setProgressStatus(models.IndexingStatusIndexing)
-	atomic.StoreInt32(&i.progress.TotalFiles, int32(len(filePreviews)))
+	
+	totalCount := int32(len(filePreviews))
+	atomic.StoreInt32(&i.progress.TotalFiles, totalCount)
 	atomic.StoreInt32(&i.progress.ProcessedFiles, 0)
 	i.setProgressCurrentFile("")
 	i.setProgressError("")
+
+	// Synchronize with project model and persist
+	i.project.ExpectedFiles = totalCount
+	i.project.ProcessedFiles = 0
+	if err := i.vectorStore.SaveProjectMetadata(i.project); err != nil {
+		log.Printf("[%s] Warning: failed to persist initial indexing progress: %v", i.project.Name, err)
+	}
 
 	log.Printf("Starting indexing for project %s: %d files to process", i.project.Name, len(filePreviews))
 
@@ -183,6 +194,13 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 		defer dbWriterWg.Done()
 		for task := range dbWriteChan {
 			i.persistTask(task)
+			
+			// Periodically persist progress to DB (every 10 files)
+			processed := atomic.LoadInt32(&i.progress.ProcessedFiles)
+			if processed > 0 && processed%10 == 0 {
+				i.project.ProcessedFiles = processed
+				_ = i.vectorStore.SaveProjectMetadata(i.project)
+			}
 		}
 	}()
 
@@ -252,6 +270,11 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 		log.Printf("[%s] Starting file watcher for continuous indexing...", i.project.Name)
 		i.startWatcher()
 	} else {
+		// Final state persistence for manual indexing
+		i.project.ProcessedFiles = atomic.LoadInt32(&i.progress.ProcessedFiles)
+		if err := i.vectorStore.SaveProjectMetadata(i.project); err != nil {
+			log.Printf("[%s] Warning: failed to persist final indexing progress: %v", i.project.Name, err)
+		}
 		i.setProgressStatus(models.IndexingStatusCompleted)
 	}
 }
@@ -623,6 +646,24 @@ func (i *Indexer) emitFileUpdate(filePath string) {
 			"filePath":  filePath,
 		})
 	}
+	// Also emit full status update
+	i.emitStatusUpdate()
+}
+
+func (i *Indexer) emitStatusUpdate() {
+	if i.eventEmitter == nil {
+		return
+	}
+
+	progress := i.GetProgress()
+	i.eventEmitter("project:status", map[string]interface{}{
+		"projectId":      i.project.ID,
+		"totalFiles":     progress.TotalFiles,
+		"processedFiles": progress.ProcessedFiles,
+		"currentFile":    progress.CurrentFile,
+		"status":         progress.Status,
+		"error":          progress.Error,
+	})
 }
 
 func (i *Indexer) handleDeletion(absPath string) {
