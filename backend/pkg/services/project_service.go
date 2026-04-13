@@ -1310,7 +1310,7 @@ func (s *ProjectService) Search(projectID string, query string, k int) (*models.
 		return nil, err
 	}
 
-	vecs, err := client.GenerateEmbeddings([]string{trimmed})
+	vecs, err := client.GenerateEmbeddings(context.Background(), []string{trimmed})
 	if err != nil || len(vecs) == 0 {
 		if err != nil {
 			return nil, fmt.Errorf("failed to embed query: %w", err)
@@ -2924,8 +2924,8 @@ func (s *ProjectService) startEcoModeCleaner() {
 		
 		var toUnload []embedding.EmbeddingClient
 		for id, client := range s.embeddingClients {
-			// If the model hasn't been used for more than 5 minutes, close it.
-			if now.Sub(client.LastActivity()) > 5*time.Minute {
+			// If the model hasn't been used for more than 5 minutes and is idle, close it.
+			if now.Sub(client.LastActivity()) > 5*time.Minute && client.PendingWork() == 0 {
 				log.Printf("Eco-Mode: Marking idle embedding model %s for unloading", id)
 				toUnload = append(toUnload, client)
 				delete(s.embeddingClients, id)

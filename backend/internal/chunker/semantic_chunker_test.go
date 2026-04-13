@@ -245,6 +245,37 @@ func VeryLargeFunction() {
 	}
 }
 
+// TestSemanticChunkerLongSingleLine tests that a single very long line is split properly.
+func TestSemanticChunkerLongSingleLine(t *testing.T) {
+	config := DefaultChunkConfig()
+	config.MaxChunkSize = 100 // Very small for testing
+	config.MinChunkSize = 20
+	sc := NewSemanticChunker(config)
+
+	// Create a source with one very long line (400 chars > 100 max)
+	longLine := strings.Repeat("A", 400)
+	source := []byte("Header\n" + longLine + "\nFooter")
+
+	chunks, err := sc.ChunkFile("test.md", source)
+	require.NoError(t, err)
+
+	// The long line should be forced into multiple chunks
+	// (Note: markdown might wrap it or the chunker might split by size)
+	assert.Greater(t, len(chunks), 1, "long line should be split into multiple chunks")
+
+	// Verify the chunks for the long line refer to the same line (L2)
+	foundLongLineChunk := false
+	for _, c := range chunks {
+		if strings.Contains(c.SourceCode, "AAAAA") {
+			foundLongLineChunk = true
+			assert.Equal(t, uint32(2), c.StartLine, "chunk of long line should start at line 2")
+			assert.Equal(t, uint32(2), c.EndLine, "chunk of long line should end at line 2")
+		}
+	}
+	assert.True(t, foundLongLineChunk, "should have found at least one chunk containing the long line")
+}
+
+
 // TestSemanticChunkerUnsupportedFile tests handling of unsupported files.
 func TestSemanticChunkerUnsupportedFile(t *testing.T) {
 	chunker := NewSemanticChunker(DefaultChunkConfig())

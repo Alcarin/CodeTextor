@@ -3,6 +3,7 @@ package embedding
 import (
 	"CodeTextor/backend/pkg/models"
 	"CodeTextor/backend/pkg/utils"
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -197,7 +198,7 @@ func (c *FastEmbedClient) IsClosed() bool {
 }
 
 // GenerateEmbeddings embeds the provided texts using the fastembed runtime.
-func (c *FastEmbedClient) GenerateEmbeddings(texts []string) ([][]float32, error) {
+func (c *FastEmbedClient) GenerateEmbeddings(_ context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
@@ -242,7 +243,7 @@ func (c *FastEmbedClient) EmbedTokenizedBatch(chunks []*TokenizedChunk) ([][]flo
 	for i, chunk := range chunks {
 		texts[i] = chunk.Text
 	}
-	return c.GenerateEmbeddings(texts)
+	return c.GenerateEmbeddings(context.Background(), texts)
 }
 
 // Close releases any resources held by the fastembed runtime.

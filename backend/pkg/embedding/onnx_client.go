@@ -2,6 +2,7 @@ package embedding
 
 import (
 	"CodeTextor/backend/pkg/models"
+	"context"
 	"fmt"
 	"log"
 	"math"
@@ -26,43 +27,50 @@ var (
 )
 
 // ONNXEmbeddingClient uses ONNX Runtime + HuggingFace tokenizer.json files to compute embeddings.
-type ONNXEmbeddingClient struct {
-	session          *onnx.DynamicAdvancedSession
-	tokenizer        *tokenizer.Tokenizer
-	padID            int
-	padTypeID        int
-	padToken         string
-	padDirection     tokenizer.PaddingDirection
-	maxSeqLen        int
-	inputNames       []string
-	outputNames      []string
-	expectTokenTypes bool
-	dimension        int
-	batchSize        int // Current batch size, can be rebalanced by ProjectService
-	modelID          string
-	mu               sync.Mutex
-	lastUsed         time.Time
-	chunkChan        chan chunkJob
-	stopChan         chan struct{}
-	wg               sync.WaitGroup
-	pendingCount     atomic.Int32
-	closed           atomic.Bool
+//
+// Architecture: Staged Pipeline with backpressure.
+//   tokenChan (bounded) → tokenizerWorker (1) → collectorChan (bounded) → gpuWorker (1)
+// Each request gets a resultChan that carries the final embedding back to the caller.
+type (
+	ONNXEmbeddingClient struct {
+		session          *onnx.DynamicAdvancedSession
+		tokenizer        *tokenizer.Tokenizer
+		padID            int
+		padTypeID        int
+		padToken         string
+		padDirection     tokenizer.PaddingDirection
+		maxSeqLen        int
+		inputNames       []string
+		outputNames      []string
+		expectTokenTypes bool
+		dimension        int
+		batchSize        int // Current batch size, can be rebalanced by ProjectService
+		modelID          string
+		mu               sync.Mutex
+		lastUsed         time.Time
+		stopChan         chan struct{}
+		wg               sync.WaitGroup
+		closed           atomic.Bool
 
-	// Global Throughput Stats
-	totalTokenized atomic.Int64
-	totalEmbedded  atomic.Int64
-	lastEfficiency atomic.Int32 // Efficiency percentage (0-100) of the last GPU batch
-	startTime      time.Time
+		// Global Throughput Stats
+		totalTokenized atomic.Int64
+		totalEmbedded  atomic.Int64
+		lastEfficiency atomic.Int32 // Efficiency percentage (0-100) of the last GPU batch
+		startTime      time.Time
 
-	// Centralized Tokenization Pipeline
-	tokenizerChan chan tokenizerJob
-	gpuWaitTime   atomic.Int64 // Cumulative nanoseconds GPU spent waiting for work
-}
+		// Staged Pipeline Channels (bounded for backpressure)
+		tokenChan     chan tokenizeRequest // Stage 1: raw text → tokenizer
+		collectorChan chan gpuJob          // Stage 2: tokenized chunk → GPU batcher
+		gpuWaitTime   atomic.Int64         // Cumulative nanoseconds GPU spent waiting for work
+	}
 
-type tokenizerJob struct {
-	text       string
-	resultChan chan *TokenizedChunk
-}
+	// tokenizeRequest carries a single text through the entire pipeline.
+	// The resultChan receives the final embedding (end-to-end).
+	tokenizeRequest struct {
+		text       string
+		resultChan chan embeddingResult
+	}
+)
 
 // computeOptimalBatchSize determines the batch size based on AVAILABLE GPU VRAM.
 func computeOptimalBatchSize() int {
@@ -215,44 +223,46 @@ func NewONNXEmbeddingClient(meta *models.EmbeddingModelInfo) (*ONNXEmbeddingClie
 		dimension:        meta.Dimension,
 		batchSize:        batchSize,
 		modelID:          meta.ID,
-		chunkChan:        make(chan chunkJob, 2048), // Large buffer for atomic chunks (the "basket")
-		stopChan:         make(chan struct{}),
-		lastUsed:         time.Now(),
-		startTime:        time.Now(),
-		tokenizerChan:    make(chan tokenizerJob, 2048),
+		stopChan:       make(chan struct{}),
+		lastUsed:       time.Now(),
+		startTime:      time.Now(),
+		tokenChan:      make(chan tokenizeRequest, batchSize*2),
+		collectorChan:  make(chan gpuJob, batchSize*2),
 	}
-	client.wg.Add(1)
-	go client.inferenceWorker()
-	
-	// Start Tokenizer Worker Pool (Micro-Batching enabled)
-	concurrency := runtime.NumCPU()
-	for i := 0; i < concurrency; i++ {
-		client.wg.Add(1)
-		go client.tokenizerWorker()
-	}
-	
 
+	// Start exactly 1 tokenizer worker (eliminates CGO data race on shared tokenizer instance)
+	client.wg.Add(1)
+	go client.tokenizerWorker()
+
+	// Start exactly 1 GPU inference worker
+	client.wg.Add(1)
+	go client.gpuWorker()
 
 	return client, nil
 }
 
+// tokenizerWorker is the SINGLE tokenization goroutine.
+// It reads from tokenChan, tokenizes in micro-batches (up to 32),
+// and forwards the tokenized chunks to collectorChan for GPU batching.
+// The original resultChan is preserved end-to-end so the caller gets
+// the final embedding without intermediate goroutines.
 func (c *ONNXEmbeddingClient) tokenizerWorker() {
 	defer c.wg.Done()
-	
+
 	const maxBatchSize = 32
 	const flushInterval = 10 * time.Millisecond
-	
-	batch := make([]tokenizerJob, 0, maxBatchSize)
+
+	batch := make([]tokenizeRequest, 0, maxBatchSize)
 	timer := time.NewTimer(flushInterval)
 	if !timer.Stop() {
 		<-timer.C
 	}
-	
+
 	processBuffer := func() {
 		if len(batch) == 0 {
 			return
 		}
-		
+
 		// 1. Prepare batch for library
 		sanitizedInputs := make([]tokenizer.EncodeInput, len(batch))
 		rawTexts := make([]string, len(batch))
@@ -261,8 +271,8 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 			rawTexts[i] = s
 			sanitizedInputs[i] = tokenizer.NewSingleEncodeInput(tokenizer.NewInputSequence(s))
 		}
-		
-		// 2. Call EncodeBatch with recover
+
+		// 2. Call EncodeBatch with recover (safe: single worker, no contention)
 		encodings, err := func() (encs []tokenizer.Encoding, err error) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -271,17 +281,17 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 			}()
 			return c.tokenizer.EncodeBatch(sanitizedInputs, true)
 		}()
-		
-		// 3. Process results
+
+		// 3. Process results: tokenize → forward to collector (GPU stage)
 		if err != nil {
 			for _, job := range batch {
-				job.resultChan <- nil
+				job.resultChan <- embeddingResult{err: fmt.Errorf("tokenization failed: %w", err)}
 			}
 		} else {
 			for i := range encodings {
 				encoding := &encodings[i]
 				c.normalizeEncoding(encoding)
-				
+
 				if encoding.Len() > c.maxSeqLen {
 					truncated, _ := encoding.Truncate(c.maxSeqLen, 0)
 					if truncated != nil {
@@ -291,7 +301,7 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 				if encoding.Len() < c.maxSeqLen {
 					encoding = encoding.Pad(c.maxSeqLen, c.padID, c.padTypeID, c.padToken, c.padDirection)
 				}
-				
+
 				rawIDs := encoding.GetIds()
 				rawMasks := encoding.GetAttentionMask()
 				rawTypes := encoding.GetTypeIds()
@@ -313,12 +323,19 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 						types[j] = int64(rawTypes[j])
 					}
 				}
-				
+
 				c.totalTokenized.Add(1)
-				batch[i].resultChan <- &TokenizedChunk{IDs: ids, Masks: masks, Types: types, Text: rawTexts[i]}
+				chunk := &TokenizedChunk{IDs: ids, Masks: masks, Types: types, Text: rawTexts[i]}
+
+				// Forward to GPU collector. This may block if collectorChan is full → backpressure.
+				select {
+				case c.collectorChan <- gpuJob{chunk: chunk, resultChan: batch[i].resultChan}:
+				case <-c.stopChan:
+					batch[i].resultChan <- embeddingResult{err: fmt.Errorf("client stopping during tokenization")}
+				}
 			}
 		}
-		
+
 		// Clear batch and restart timer
 		batch = batch[:0]
 		timer.Stop()
@@ -328,15 +345,15 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 		}
 		timer.Reset(flushInterval)
 	}
-	
+
 	for {
 		select {
-		case job, ok := <-c.tokenizerChan:
+		case job, ok := <-c.tokenChan:
 			if !ok {
 				processBuffer()
 				return
 			}
-			
+
 			if len(batch) == 0 {
 				timer.Reset(flushInterval)
 			}
@@ -344,10 +361,10 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 			if len(batch) >= maxBatchSize {
 				processBuffer()
 			}
-			
+
 		case <-timer.C:
 			processBuffer()
-			
+
 		case <-c.stopChan:
 			processBuffer()
 			return
@@ -355,12 +372,11 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 	}
 }
 
-
-
 // GenerateEmbeddings converts input strings into normalized embedding vectors.
-// Uses the batch worker for optimal GPU utilization.
-// It tokenizes texts in parallel before sending them to the background worker.
-func (c *ONNXEmbeddingClient) GenerateEmbeddings(texts []string) ([][]float32, error) {
+// This is a synchronous, context-aware method. It sends texts to the tokenChan
+// pipeline and collects results via per-request resultChans. Backpressure is
+// applied naturally: if the GPU is slow, tokenChan fills up and we block.
+func (c *ONNXEmbeddingClient) GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
@@ -370,84 +386,39 @@ func (c *ONNXEmbeddingClient) GenerateEmbeddings(texts []string) ([][]float32, e
 	c.updateActivity()
 
 	results := make([][]float32, len(texts))
-	errs := make([]error, len(texts))
-	
-	// Stream chunks to the GPU worker as they are tokenized
-	var wg sync.WaitGroup
-	for i, t := range texts {
-		wg.Add(1)
-		go func(idx int, text string) {
-			defer wg.Done()
-			
-			if c.closed.Load() {
-				errs[idx] = fmt.Errorf("client closed during operation")
-				return
-			}
+	pending := make([]chan embeddingResult, len(texts))
 
-			tkResChan := make(chan *TokenizedChunk, 1)
-			
-			// Safe send to tokenizerChan
-			select {
-			case c.tokenizerChan <- tokenizerJob{text: text, resultChan: tkResChan}:
-			case <-c.stopChan:
-				errs[idx] = fmt.Errorf("client stopping")
-				return
-			}
-			
-			// Wait for tokenization with safety select
-			var tkChunk *TokenizedChunk
-			select {
-			case tkChunk = <-tkResChan:
-				if tkChunk == nil {
-					errs[idx] = fmt.Errorf("tokenization failed: result was nil")
-					return
-				}
-			case <-time.After(30 * time.Second):
-				errs[idx] = fmt.Errorf("tokenization timeout")
-				return
-			case <-c.stopChan:
-				errs[idx] = fmt.Errorf("client closed during tokenization")
-				return
-			}
-			
-			if c.closed.Load() {
-				errs[idx] = fmt.Errorf("client closed during operation")
-				return
-			}
+	// Phase 1: Submit all texts to the pipeline (blocking if tokenChan is full → backpressure)
+	for i, text := range texts {
+		resChan := make(chan embeddingResult, 1)
+		pending[i] = resChan
 
-			embResChan := make(chan embeddingResult, 1)
-			
-			// Safe send to chunkChan
-			select {
-			case c.chunkChan <- chunkJob{chunk: tkChunk, resultChan: embResChan}:
-			case <-c.stopChan:
-				errs[idx] = fmt.Errorf("client stopping")
-				return
-			}
-			
-			// Wait for embedding result with safety select
-			select {
-			case res := <-embResChan:
-				if res.err != nil {
-					errs[idx] = res.err
-				} else {
-					results[idx] = res.embedding
-				}
-			case <-time.After(60 * time.Second):
-				errs[idx] = fmt.Errorf("embedding timeout (GPU might be hung)")
-				return
-			case <-c.stopChan:
-				errs[idx] = fmt.Errorf("client closed during embedding")
-				return
-			}
-		}(i, t)
+		select {
+		case c.tokenChan <- tokenizeRequest{text: text, resultChan: resChan}:
+		case <-ctx.Done():
+			// Cancel remaining: send error to already-pending channels is not needed
+			// because they'll be garbage collected. Just return.
+			return nil, ctx.Err()
+		case <-c.stopChan:
+			return nil, fmt.Errorf("client stopping")
+		}
 	}
-	
-	wg.Wait()
-	for _, e := range errs {
-		if e != nil { return nil, e }
+
+	// Phase 2: Collect results in order
+	for i, ch := range pending {
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				return nil, res.err
+			}
+			results[i] = res.embedding
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-c.stopChan:
+			return nil, fmt.Errorf("client closed during embedding")
+		}
 	}
-	
+
 	return results, nil
 }
 
@@ -460,12 +431,13 @@ func (c *ONNXEmbeddingClient) LastActivity() time.Time {
 	return c.lastUsed
 }
 
-// PendingWork returns the number of strings currently waiting to be embedded.
+// PendingWork returns the number of items currently waiting in the pipeline.
 func (c *ONNXEmbeddingClient) PendingWork() int {
-	return int(c.pendingCount.Load())
+	return len(c.tokenChan) + len(c.collectorChan)
 }
 
-type chunkJob struct {
+// gpuJob carries a tokenized chunk through the GPU inference stage.
+type gpuJob struct {
 	chunk      *TokenizedChunk
 	resultChan chan embeddingResult
 }
@@ -479,42 +451,44 @@ func (c *ONNXEmbeddingClient) IsClosed() bool {
 	return c.closed.Load()
 }
 
-// inferenceWorker acts as the GREEDY BATCHER: it pulls chunks directly from the basket (chunkChan).
-func (c *ONNXEmbeddingClient) inferenceWorker() {
+// gpuWorker is the single GPU inference goroutine. It acts as a GREEDY BATCHER:
+// pulls tokenized chunks from collectorChan, fills a batch up to batchSize,
+// and runs inference. Results go back to the original caller via resultChan.
+func (c *ONNXEmbeddingClient) gpuWorker() {
 	defer c.wg.Done()
 
 	for {
-		// 1. Wait for at least one chunk in the basket
+		// 1. Wait for at least one chunk (or shutdown)
+		var job gpuJob
 		waitStart := time.Now()
-		job, ok := <-c.chunkChan
-		c.gpuWaitTime.Add(int64(time.Since(waitStart)))
-		if !ok {
+		select {
+		case job = <-c.collectorChan:
+			c.gpuWaitTime.Add(int64(time.Since(waitStart)))
+		case <-c.stopChan:
 			return
 		}
 
-		// 2. Greedy pick: take up to maxBatchSize immediately
-		jobs := []chunkJob{job}
-		
+		// 2. Greedy pick: take up to batchSize immediately
+		jobs := []gpuJob{job}
+
 		// Drain the channel up to c.batchSize
 		for len(jobs) < c.batchSize {
 			select {
-			case nextJob, ok2 := <-c.chunkChan:
-				if !ok2 {
-					goto process
-				}
+			case nextJob := <-c.collectorChan:
 				jobs = append(jobs, nextJob)
+			case <-c.stopChan:
+				goto process // process what we have, then exit loop on next iteration
 			default:
-				// If not full, wait a tiny bit (50ms) to see if more chunks arrive
-				// This avoids wasting a GPU cycle if we could reach full efficiency.
+				// If not full, wait a tiny bit to see if more chunks arrive.
 				timer := time.NewTimer(50 * time.Millisecond)
 				select {
-				case nextJob, ok3 := <-c.chunkChan:
+				case nextJob := <-c.collectorChan:
 					timer.Stop()
-					if !ok3 {
-						goto process
-					}
 					jobs = append(jobs, nextJob)
 				case <-timer.C:
+					goto process
+				case <-c.stopChan:
+					timer.Stop()
 					goto process
 				}
 			}
@@ -548,9 +522,10 @@ func (c *ONNXEmbeddingClient) Close() error {
 	}
 
 	close(c.stopChan)
-	close(c.tokenizerChan)
-	close(c.chunkChan)
 	c.wg.Wait()
+
+	// I canali tokenChan e collectorChan non vengono chiusi per evitare "panic: send on closed channel"
+	// da parte di sender concorrenti o esterni non tracciati. Il Garbage Collector li reclamerà.
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -561,25 +536,6 @@ func (c *ONNXEmbeddingClient) Close() error {
 		c.session = nil
 	}
 	return nil
-}
-
-// embedBatch is now a convenience wrapper around TokenizeOne + embedTokenizedBatch.
-// Note: for high volume indexing, use EmbedTokenizedBatch directly.
-func (c *ONNXEmbeddingClient) embedBatch(texts []string) ([][]float32, error) {
-	if len(texts) == 0 {
-		return [][]float32{}, nil
-	}
-	
-	chunks := make([]*TokenizedChunk, len(texts))
-	for i, t := range texts {
-		chunk, err := c.TokenizeOne(t)
-		if err != nil {
-			return nil, err
-		}
-		chunks[i] = chunk
-	}
-	
-	return c.embedTokenizedBatch(chunks)
 }
 
 // embedTokenizedBatch processes pre-tokenized chunks with fixed batch shape.
@@ -597,7 +553,7 @@ func (c *ONNXEmbeddingClient) embedTokenizedBatch(chunks []*TokenizedChunk) ([][
 		if end > actualCount {
 			end = actualCount
 		}
-		
+
 		sub, err := c.runInference(chunks[i:end])
 		if err != nil {
 			return nil, err
@@ -607,53 +563,40 @@ func (c *ONNXEmbeddingClient) embedTokenizedBatch(chunks []*TokenizedChunk) ([][
 	return allResults, nil
 }
 
-// TokenizeOne tokenizes a single text into a TokenizedChunk via the global pipeline.
-func (c *ONNXEmbeddingClient) TokenizeOne(text string) (*TokenizedChunk, error) {
-	resChan := make(chan *TokenizedChunk, 1)
-	c.tokenizerChan <- tokenizerJob{text: text, resultChan: resChan}
-	res := <-resChan
-	if res == nil {
-		return nil, fmt.Errorf("tokenization failed")
-	}
-	return res, nil
-}
-
-// EmbedTokenizedBatch is now a wrapper that streams pre-tokenized chunks.
+// EmbedTokenizedBatch is the public API for directly embedding pre-tokenized chunks.
+// It sends them through the GPU pipeline via collectorChan for batch aggregation.
 func (c *ONNXEmbeddingClient) EmbedTokenizedBatch(chunks []*TokenizedChunk) ([][]float32, error) {
 	if len(chunks) == 0 {
 		return [][]float32{}, nil
 	}
-	
 	c.updateActivity()
-	c.pendingCount.Add(int32(len(chunks)))
 
 	results := make([][]float32, len(chunks))
-	errs := make([]error, len(chunks))
-	
-	var wg sync.WaitGroup
+	pending := make([]chan embeddingResult, len(chunks))
+
 	for i, ch := range chunks {
-		wg.Add(1)
-		go func(idx int, currentChunk *TokenizedChunk) {
-			defer wg.Done()
-			
-			embResChan := make(chan embeddingResult, 1)
-			c.chunkChan <- chunkJob{chunk: currentChunk, resultChan: embResChan}
-			
-			res := <-embResChan
+		resChan := make(chan embeddingResult, 1)
+		pending[i] = resChan
+
+		select {
+		case c.collectorChan <- gpuJob{chunk: ch, resultChan: resChan}:
+		case <-c.stopChan:
+			return nil, fmt.Errorf("client stopping")
+		}
+	}
+
+	for i, ch := range pending {
+		select {
+		case res := <-ch:
 			if res.err != nil {
-				errs[idx] = res.err
-			} else {
-				results[idx] = res.embedding
+				return nil, res.err
 			}
-		}(i, ch)
+			results[i] = res.embedding
+		case <-c.stopChan:
+			return nil, fmt.Errorf("client closed during embedding")
+		}
 	}
-	
-	wg.Wait()
-	c.pendingCount.Add(int32(-len(chunks)))
-	
-	for _, e := range errs {
-		if e != nil { return nil, e }
-	}
+
 	return results, nil
 }
 
@@ -748,8 +691,8 @@ func (c *ONNXEmbeddingClient) runInference(chunks []*TokenizedChunk) ([][]float3
 	}
 
 	if actualCount > 1 || time.Since(gpuStart) > 200*time.Millisecond {
-		log.Printf("GPU Inference: %dms | real:%d/%d (%d%% eff) | Queue:{Tok:%d, Chunk:%d}", 
-			time.Since(gpuStart).Milliseconds(), actualCount, c.batchSize, efficiency, len(c.tokenizerChan), len(c.chunkChan))
+		log.Printf("GPU Inference: %dms | real:%d/%d (%d%% eff) | Queue:{Tok:%d, GPU:%d}", 
+			time.Since(gpuStart).Milliseconds(), actualCount, c.batchSize, efficiency, len(c.tokenChan), len(c.collectorChan))
 	}
 
 	// Post-process batch

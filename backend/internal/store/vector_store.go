@@ -629,7 +629,7 @@ func (s *VectorStore) InsertFileTasksInTransaction(
 	// 3. Parallel-style insert for chunks
 	if len(chunks) > 0 {
 		chunkStmt, err := tx.Prepare(`
-			INSERT INTO chunks (
+			INSERT OR REPLACE INTO chunks (
 				id, file_id, content, embedding, embedding_model_id,
 				line_start, line_end, char_start, char_end,
 				language, symbol_name, symbol_kind, parent,

@@ -93,8 +93,18 @@ func (e *ChunkEnricher) updateSymbolSummary(chunk *CodeChunk) {
 		}
 	}
 
-	chunk.SymbolName = strings.Join(names, ", ")
+	chunk.SymbolName = truncateString(strings.Join(names, ", "), 100)
 	chunk.SymbolKind = SymbolKind("group")
+}
+
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	if maxLen < 3 {
+		return s[:maxLen]
+	}
+	return s[:maxLen-3] + "..."
 }
 
 func (e *ChunkEnricher) buildEnrichedContentFromChunk(chunk *CodeChunk) string {
@@ -205,7 +215,7 @@ func (e *ChunkEnricher) symbolToChunk(symbol Symbol, result *ParseResult) CodeCh
 		StartByte:   symbol.StartByte,
 		EndByte:     symbol.EndByte,
 		Language:    result.Language,
-		SymbolName:  symbol.Name,
+		SymbolName:  truncateString(symbol.Name, 100),
 		SymbolKind:  symbol.Kind,
 		Parent:      symbol.Parent,
 		Signature:   symbol.Signature,
@@ -584,73 +594,100 @@ func (e *ChunkEnricher) splitChunk(chunk CodeChunk, targetTokens int) []CodeChun
 	lines := strings.Split(chunk.SourceCode, "\n")
 	var result []CodeChunk
 	var currentLines []string
-	// Reserve space for enrichment headers (~50 tokens)
 	enrichmentOverhead := 50
 	if targetTokens <= 0 {
 		targetTokens = 400
 	}
 	maxSourceTokens := targetTokens - enrichmentOverhead
 	if maxSourceTokens < 10 {
-		maxSourceTokens = 10 // Minimum viable chunk
+		maxSourceTokens = 10
 	}
 
 	var currentTokens int
 	startLine := chunk.StartLine
+	currentByteOffset := chunk.StartByte
+	chunkStartByte := chunk.StartByte
 
 	for i, line := range lines {
 		lineTokens := estimateTokenCount(line)
+		lineByteLen := uint32(len(line))
 
-		// If adding this line would exceed the max (accounting for overhead), save current chunk
+		if lineTokens > maxSourceTokens {
+			if len(currentLines) > 0 {
+				endLine := startLine + uint32(len(currentLines)) - 1
+				newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
+				result = e.appendBalancedChunk(result, newChunk, targetTokens)
+				currentLines = []string{}
+				currentTokens = 0
+			}
+
+			maxChars := maxSourceTokens * 4
+			runes := []rune(line)
+			subPartCounter := 1
+			linePartByteOffset := currentByteOffset
+			for j := 0; j < len(runes); j += maxChars {
+				end := j + maxChars
+				if end > len(runes) {
+					end = len(runes)
+				}
+				subLine := string(runes[j:end])
+				subLineByteLen := uint32(len(subLine))
+				currentLineNum := chunk.StartLine + uint32(i)
+
+				newChunk := e.createSplitChunk(chunk, []string{subLine}, currentLineNum, currentLineNum, linePartByteOffset, linePartByteOffset+subLineByteLen, subPartCounter)
+				result = e.appendBalancedChunk(result, newChunk, targetTokens)
+
+				linePartByteOffset += subLineByteLen
+				subPartCounter++
+			}
+			currentByteOffset += lineByteLen + 1
+			startLine = chunk.StartLine + uint32(i) + 1
+			chunkStartByte = currentByteOffset
+			continue
+		}
+
 		if currentTokens+lineTokens > maxSourceTokens && len(currentLines) > 0 {
-			newChunk := e.createSplitChunk(chunk, currentLines, startLine, startLine+uint32(len(currentLines))-1)
+			endLine := startLine + uint32(len(currentLines)) - 1
+			newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
 			result = e.appendBalancedChunk(result, newChunk, targetTokens)
 			currentLines = []string{}
 			currentTokens = 0
 			startLine = chunk.StartLine + uint32(i)
+			chunkStartByte = currentByteOffset
 		}
 
 		currentLines = append(currentLines, line)
 		currentTokens += lineTokens
+		currentByteOffset += lineByteLen + 1
 	}
 
-	// Add remaining lines
 	if len(currentLines) > 0 {
 		endLine := startLine + uint32(len(currentLines)) - 1
-		newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine)
+		finalByte := currentByteOffset
+		if finalByte > chunk.EndByte {
+			finalByte = chunk.EndByte
+		}
+		newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, finalByte, 1)
 		result = e.appendBalancedChunk(result, newChunk, targetTokens)
 	}
 
 	return result
 }
 
-// createSplitChunk creates a new chunk from a subset of lines.
-// Helper function for splitChunk.
-//
-// Parameters:
-//   - original: The original chunk being split
-//   - lines: The lines for this split chunk
-//   - startLine: Starting line number
-//   - endLine: Ending line number
-//
-// Returns a new CodeChunk representing the split portion.
-func (e *ChunkEnricher) createSplitChunk(original CodeChunk, lines []string, startLine, endLine uint32) CodeChunk {
-	sourceCode := strings.Join(lines, "\n")
-
+func (e *ChunkEnricher) createSplitChunk(original CodeChunk, lines []string, startLine, endLine, startByte, endByte uint32, counter int) CodeChunk {
 	split := original
-	split.SourceCode = sourceCode
 	split.StartLine = startLine
 	split.EndLine = endLine
-	
-	// Create a semantic ID for split chunks that reflects their new range
-	split.ID = utils.GenerateSymbolID(original.FilePath, startLine, endLine, original.SymbolName, 1)
-	split.SymbolName = fmt.Sprintf("%s[%d-%d]", original.SymbolName, startLine, endLine)
+	split.StartByte = startByte
+	split.EndByte = endByte
+	split.SourceCode = strings.Join(lines, "\n")
+	split.Content = e.buildEnrichedContentFromChunk(&split)
+	split.TokenCount = estimateTokenCount(split.Content)
 
-	// Reset byte positions as we cannot accurately calculate them after splitting
-	// These will be 0, which indicates they are not available for split chunks
-	split.StartByte = 0
-	split.EndByte = 0
+	// Ensure unique ID for fragments of the same line range
+	split.ID = utils.GenerateSymbolID(original.FilePath, startLine, endLine, original.SymbolName, counter)
+	split.SymbolName = truncateString(fmt.Sprintf("%s[%d-%d]", original.SymbolName, startLine, endLine), 100)
 
-	e.refreshChunkContent(&split)
 	return split
 }
 

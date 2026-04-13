@@ -481,7 +481,7 @@ func extractMeaningfulName(lines []string, startLine, endLine uint32) string {
 		if strings.HasPrefix(trimmed, "#") {
 			heading := strings.TrimLeft(trimmed, "# ")
 			if heading != "" {
-				return heading
+				return truncateString(heading, 100)
 			}
 		}
 

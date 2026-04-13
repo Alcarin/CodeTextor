@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Indexing Pipeline Telemetry**: Introduced highly granular logging to explicitly time hardware boundaries, separating "Tree-sitter Parsing" durations from "GPU Inference" speeds to pinpoint long-running file parsing bottlenecks.
+
+### Changed
+- **Robust Pipeline Backpressure**: Hardened the multi-stage system by sizing `tokenChan` buffers explicitly to `batchSize * 2`. This creates natural suspension for CPU thread workers, guaranteeing RAM safety (Zero-OOM) during the chunking of monolithic files.
+- **Safe Eco-Mode Shutdown**: Implemented `PendingWork() == 0` validation for unloading models. Graceful closure defers channel lifecycle termination to the Garbage Collector, formally eliminating unrecoverable `send on closed channel` panics during heavy Wails shutdown/eco-mode execution.
+- **Deterministic Tokenization**: Bound the embedding `tokenizerWorker` to a single isolated goroutine. While this causes a serialization bottleneck on extreme batch dimensions, it eradicates index-out-of-range C-pointer race conditions seen in the `sugarme` BPE concurrent routines format, permanently addressing background timeout fatal crashes.
+
 ## [0.1.0] - 2026-04-10
 
 - **Automated Release Workflow**: Implemented a full CI/CD pipeline using GitHub Actions to build and release CodeTextor for Windows, Linux, and macOS.

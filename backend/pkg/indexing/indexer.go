@@ -61,7 +61,7 @@ type embeddingTask struct {
 	fileRecord   *models.File
 	storeOutline bool
 	isNewFile    bool
-	wg           *sync.WaitGroup
+	embeddings   [][]float32 // Filled after GPU stage
 }
 
 // NewIndexer creates a new Indexer for a project.
@@ -142,7 +142,13 @@ func (i *Indexer) GetProgress() models.IndexingProgress {
 	}
 }
 
-// Run starts the indexing process.
+// Run starts the indexing process using a staged pipeline:
+//   Stage 0: File Scanner (1 goroutine) → fileChan
+//   Stage 1: CPU Worker Pool (NumCPU goroutines) → parse, chunk, embed (blocking), send to dbWriteChan
+//   Stage 2: DB Writer (1 goroutine) → serialized SQLite writes
+//
+// GenerateEmbeddings is called synchronously inside each CPU worker.
+// Backpressure is applied by the EmbeddingClient's bounded internal channels.
 func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	i.isInitialScan = true
 	i.setProgressStatus(models.IndexingStatusIndexing)
@@ -156,50 +162,88 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	// Clean up artifacts for files that no longer exist.
 	i.cleanupRemovedFiles(filePreviews)
 
+	// Stage 0: File Scanner — feeds fileChan with bounded buffer
+	fileChan := make(chan *models.FilePreview, runtime.NumCPU())
+	go func() {
+		defer close(fileChan)
+		for _, file := range filePreviews {
+			select {
+			case fileChan <- file:
+			case <-i.ctx.Done():
+				return
+			}
+		}
+	}()
+
+	// Stage 2: DB Writer — single goroutine serializes SQLite writes
+	dbWriteChan := make(chan *embeddingTask, 4)
+	var dbWriterWg sync.WaitGroup
+	dbWriterWg.Add(1)
+	go func() {
+		defer dbWriterWg.Done()
+		for task := range dbWriteChan {
+			i.persistTask(task)
+		}
+	}()
+
+	// Stage 1: CPU Worker Pool — parse, chunk, embed (blocking), forward to DB writer
 	var cpuWg sync.WaitGroup
-	var initialScanWg sync.WaitGroup
-	var globalWorkerID int32
-	
-	for _, file := range filePreviews {
-		initialScanWg.Add(1)
+	for w := 0; w < runtime.NumCPU(); w++ {
 		cpuWg.Add(1)
-
-		i.semaphore <- struct{}{}
-		
-		workerID := atomic.AddInt32(&globalWorkerID, 1)
-
-		go func(file *models.FilePreview, wid int32) {
+		go func() {
 			defer cpuWg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					log.Printf("[%s] CRITICAL PANIC during CPU stage for %s: %v", i.project.Name, file.RelativePath, r)
-					initialScanWg.Done()
+			for file := range fileChan {
+				if i.ctx.Err() != nil {
+					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+					continue
+				}
+
+				// CPU: Read + Parse + Chunk
+				cpuStart := time.Now()
+				log.Printf("[%s] Starting CPU stage (Parsing & Chunking): %s", i.project.Name, file.RelativePath)
+				task := i.buildEmbeddingTask(file)
+				if task == nil {
+					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+					continue
+				}
+				cpuDuration := time.Since(cpuStart).Round(time.Millisecond)
+
+				// GPU: Embed (blocking — backpressure is applied by EmbeddingClient)
+				gpuStart := time.Now()
+				log.Printf("[%s] CPU stage finished in %s. Submitting %d chunks to GPU...: %s", i.project.Name, cpuDuration, len(task.rawChunks), file.RelativePath)
+				i.setProgressCurrentFile(task.filePath)
+				embeddings, err := i.embeddingClient.GenerateEmbeddings(i.ctx, task.rawChunks)
+				if err != nil {
+					log.Printf("[%s] Failed to generate embeddings for %s: %v", i.project.Name, task.filePath, err)
+					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+					continue
+				}
+				task.embeddings = embeddings
+				gpuDuration := time.Since(gpuStart).Round(time.Millisecond)
+				if len(task.rawChunks) > 0 {
+					log.Printf("[%s] GPU embeddings generation finished in %s for %s", i.project.Name, gpuDuration, file.RelativePath)
+				}
+				task.embeddings = embeddings
+
+				// Forward to DB writer (non-blocking for CPU worker)
+				select {
+				case dbWriteChan <- task:
+				case <-i.ctx.Done():
 					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 				}
-			}()
-			
-			// 1. CPU Stage: Parser & Tokenizer
-			log.Printf("[%s] Starting CPU stage: %s", i.project.Name, file.RelativePath)
-			task := i.submitFileToIndices(file, wid)
-			
-			// 2. Release CPU semaphore early!
-			<-i.semaphore
-
-			// 3. GPU + DB Stage: Inference & Persistence (Non-blocking for CPU workers)
-			if task != nil {
-				go i.processTask(task, &initialScanWg)
-			} else {
-				initialScanWg.Done()
-				atomic.AddInt32(&i.progress.ProcessedFiles, 1) // Increment for skipped files too
 			}
-		}(file, workerID)
+		}()
 	}
 
-	initialScanWg.Wait()
+	// Wait for all CPU workers to finish, then close DB writer channel
+	cpuWg.Wait()
+	close(dbWriteChan)
+	dbWriterWg.Wait()
+
 	i.isInitialScan = false
 
 	log.Printf("[%s] Initial scan complete. Processed: %d, Errors: %v", i.project.Name, i.progress.ProcessedFiles, i.getProgressError())
-	
+
 	if i.OnInitialScanComplete != nil {
 		i.OnInitialScanComplete()
 	}
@@ -263,41 +307,23 @@ func (i *Indexer) startWatcher() {
 	}
 }
 
-// processTask handles the GPU and DB stages for a file task.
-func (i *Indexer) processTask(task *embeddingTask, wg *sync.WaitGroup) {
-	if wg != nil {
-		defer wg.Done()
-	}
-	
+// persistTask handles the DB write stage for a completed embedding task.
+// Called from the dedicated DB writer goroutine (serialized, no lock contention).
+func (i *Indexer) persistTask(task *embeddingTask) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[%s] CRITICAL PANIC during GPU/DB stage for %s: %v", i.project.Name, task.filePath, r)
+			log.Printf("[%s] CRITICAL PANIC during DB stage for %s: %v", i.project.Name, task.filePath, r)
 			atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 		}
 	}()
 
-	if i.ctx.Err() != nil {
-		atomic.AddInt32(&i.progress.ProcessedFiles, 1) // Count it as processed (cancelled) to allow 100%
-		return
-	}
-
-	// 1. GPU Stage: Generate Embeddings
-	i.setProgressCurrentFile(task.filePath)
-	log.Printf("[%s] Starting GPU stage: %s", i.project.Name, task.filePath)
-	embeddings, err := i.embeddingClient.GenerateEmbeddings(task.rawChunks)
-	if err != nil {
-		log.Printf("[%s] Failed to generate embeddings for %s: %v", i.project.Name, task.filePath, err)
-		atomic.AddInt32(&i.progress.ProcessedFiles, 1)
-		return
-	}
-
-	for idx, emb := range embeddings {
+	for idx, emb := range task.embeddings {
 		if idx < len(task.dbChunks) {
 			task.dbChunks[idx].Embedding = emb
 		}
 	}
 
-	// 2. DB Stage: Atomic Transaction
+	// DB Stage: Atomic Transaction (already serialized by dbWriteChan, no mutex needed)
 	i.dbWriteMu.Lock()
 	isNewActual, err := i.vectorStore.InsertFileTasksInTransaction(
 		task.fileRecord,
@@ -310,6 +336,7 @@ func (i *Indexer) processTask(task *embeddingTask, wg *sync.WaitGroup) {
 
 	if err != nil {
 		log.Printf("[%s] Failed to persist file %s: %v", i.project.Name, task.filePath, err)
+		atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 		return
 	}
 
@@ -318,12 +345,12 @@ func (i *Indexer) processTask(task *embeddingTask, wg *sync.WaitGroup) {
 		processed = atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 	}
 	total := atomic.LoadInt32(&i.progress.TotalFiles)
-	
+
 	if i.OnFileIndexed != nil && !i.isInitialScan {
 		i.OnFileIndexed(task.filePath)
 	}
 	i.emitFileUpdate(task.filePath)
-	
+
 	percent := 0.0
 	if total > 0 {
 		percent = float64(processed) / float64(total) * 100
@@ -338,18 +365,17 @@ func (i *Indexer) getProgressError() string {
 	return i.progress.Error
 }
 
-func (i *Indexer) submitFileToIndices(file *models.FilePreview, workerID int32) *embeddingTask {
+// buildEmbeddingTask prepares the CPU-side data for a file (read, parse, chunk).
+// Returns nil if the file hasn't changed or can't be processed.
+func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 	i.setProgressCurrentFile(file.RelativePath)
-	
-	
-
 
 	sourceRaw, err := os.ReadFile(file.AbsolutePath)
 	if err != nil {
 		log.Printf("[%s] Error reading %s: %v", i.project.Name, file.AbsolutePath, err)
 		return nil
 	}
-	
+
 	source := sourceRaw
 
 	fileHash := utils.ComputeHash(source)
@@ -472,6 +498,8 @@ func (i *Indexer) submitFileToIndices(file *models.FilePreview, workerID int32) 
 				Content:          chunk.Content,
 				LineStart:        chunk.LineStart,
 				LineEnd:          chunk.LineEnd,
+				CharStart:        chunk.CharacterStart,
+				CharEnd:          chunk.CharacterEnd,
 				Language:         "text",
 				EmbeddingModelID: i.embeddingModelID,
 			}
@@ -560,12 +588,20 @@ func (i *Indexer) updateFileIndex(filePath string) {
 		LastModified: info.ModTime().Unix(),
 	}
 	
-	task := i.submitFileToIndices(preview, 0)
+	task := i.buildEmbeddingTask(preview)
 	if task != nil {
 		if task.isNewFile {
 			atomic.AddInt32(&i.progress.TotalFiles, 1)
 		}
-		go i.processTask(task, nil)
+
+		// Synchronous embed + persist (same pattern as Run())
+		embeddings, err := i.embeddingClient.GenerateEmbeddings(i.ctx, task.rawChunks)
+		if err != nil {
+			log.Printf("[%s] Indexer: failed to embed %s: %v", i.project.Name, task.filePath, err)
+			return
+		}
+		task.embeddings = embeddings
+		i.persistTask(task)
 	}
 }
 

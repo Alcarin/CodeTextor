@@ -30,6 +30,41 @@ func ChunkFile(filePath string, chunkSize int) ([]Chunk, error) {
 
 	for lineNum := 1; scanner.Scan(); lineNum++ {
 		line := scanner.Text()
+		
+		if len(line) > chunkSize {
+			if currentChunk.Len() > 0 {
+				chunks = append(chunks, Chunk{
+					Content:      currentChunk.String(),
+					LineStart:    lineStart,
+					LineEnd:      lineNum - 1,
+					CharacterStart: charOffset - currentChunk.Len(),
+					CharacterEnd:   charOffset,
+				})
+				currentChunk.Reset()
+			}
+			
+			// Split the massive line
+			runes := []rune(line)
+			tempOffset := charOffset
+			for j := 0; j < len(runes); j += chunkSize {
+				end := j + chunkSize
+				if end > len(runes) {
+					end = len(runes)
+				}
+				subLine := string(runes[j:end])
+				chunks = append(chunks, Chunk{
+					Content:      subLine,
+					LineStart:    lineNum,
+					LineEnd:      lineNum,
+					CharacterStart: tempOffset,
+					CharacterEnd:   tempOffset + len(subLine),
+				})
+				tempOffset += len(subLine)
+			}
+			charOffset += len(line) + 1
+			continue
+		}
+
 		if currentChunk.Len()+len(line) > chunkSize && currentChunk.Len() > 0 {
 			chunks = append(chunks, Chunk{
 				Content:      currentChunk.String(),

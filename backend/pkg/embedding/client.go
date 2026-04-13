@@ -1,10 +1,13 @@
 package embedding
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // EmbeddingClient is the interface for any embedding service client.
 type EmbeddingClient interface {
-	GenerateEmbeddings(texts []string) ([][]float32, error)
+	GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error)
 	GetBatchSize() int
 	SetBatchSize(batchSize int)
 	Close() error

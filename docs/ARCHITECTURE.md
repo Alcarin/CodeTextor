@@ -238,29 +238,31 @@ The indexer (`backend/pkg/indexing/indexer.go`) uses semantic chunking with inte
 
 ### Multi-Stage Indexing Pipeline
 
-CodeTextor uses a decoupled, asynchronous pipeline to maximize throughput and maintain UI responsiveness.
+CodeTextor uses a decoupled, asynchronous pipeline to maximize throughput and maintain UI responsiveness, while strictly bounding RAM utilization via **Backpressure**.
 
 ```mermaid
 sequenceDiagram
     participant Watcher as File Watcher
-    participant CPU as Stage 1 (CPU Worker)
-    participant Queue as Task Queue (Semaphore)
+    participant CPU as Stage 1 (CPU Workers)
+    participant Buffer as Tokenizer (Buffered)
     participant GPU as Stage 2 (GPU/DB Worker)
     participant DB as SQLite (WAL)
 
     Watcher->>CPU: File Changed
-    CPU->>CPU: Tree-sitter Parse
-    CPU->>CPU: Tokenization & Chunks
-    CPU->>CPU: Outline Generation
-    CPU->>Queue: Push Unified Task
-    Queue->>GPU: Pull Task (Priority)
-    GPU->>GPU: Generate Embeddings
+    CPU->>CPU: Tree-sitter Parse & Semantic Chunk
+    CPU-->>Buffer: Push to tokenChan (Backpressure!)
+    Buffer->>Buffer: Single-Thread Tokenizer (BPE)
+    Buffer->>GPU: Push to collectorChan
+    GPU->>GPU: Generate Embeddings (Greedy Batch)
     GPU->>DB: Atomic Transaction (All Chunks/Symbols)
     DB->>Watcher: Sync Complete
 ```
 
 **Key Architectural Decisions:**
 - **Asynchronous Decoupling**: CPU tasks (parsing) and GPU tasks (embedding) run in separate worker pools.
+- **Explicit Backpressure (RAM Protection)**: The pipeline prevents OOM on super-massive files by capping `tokenChan` buffer sizes to `batchSize * 2`. Fast CPU workers block when the buffer fills, dynamically syncing to the tokenizer/GPU speed.
+- **Single-Threaded Tokenization**: Due to the non-thread-safe nature of internal CGO-bound NLP BPE tokenizers, the tokenization stage (`tokenizerWorker`) is locked to a single goroutine. This guarantees absolute stability and eliminates C++ panics (Tokenization Timeout/Data Races).
+- **Graceful GC Shutdown**: The `Eco-Mode` unloaded models do not explicitly close data channels (which causes `panic: send on closed channel` by trailing CPU workers). Instead they verify `PendingWork() == 0`, close via `stopChan`, and leave channel cleanup to the garbage collector.
 - **Priority Queue**: User-initiated searches pre-empt background indexing tasks.
 - **Semantic Symbol IDs**: Instead of random hashes, symbols use deterministic IDs (`path|Lstart-end|name`). This allows external agents to reference code locations consistently without recalculating hashes.
 - **Fuzzy Resolution Fallback**: To improve resilience against imprecise AI queries, `nodeSource` includes a fuzzy resolver that parses ID components and searches for symbol/line intersections when an exact lookup fails.
