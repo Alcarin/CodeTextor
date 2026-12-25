@@ -26,7 +26,7 @@ type MockProjectServiceAPI struct {
 	SetProjectIndexingFunc       func(projectID string, enabled bool) error
 	GetFilePreviewsFunc          func(projectID string, config models.ProjectConfig) ([]*models.FilePreview, error)
 	GetProjectStructureFunc      func(projectID string, subPath string, depth int) ([]*models.FilePreview, error)
-	GetFileOutlineFunc           func(projectID, path string) ([]*models.OutlineNode, error)
+	GetFileOutlineFunc           func(projectID, path string, depth int) ([]*models.OutlineNode, error)
 	GetFileChunksFunc            func(projectID, path string) ([]*models.Chunk, error)
 	GetChunkByIDFunc             func(projectID, chunkID string) (*models.Chunk, error)
 	GetChunksByIDFuzzyFunc       func(projectID, chunkID string) ([]*models.Chunk, error)
@@ -140,9 +140,9 @@ func (m *MockProjectServiceAPI) GetProjectStructure(projectID string, subPath st
 	}
 	return nil, nil
 }
-func (m *MockProjectServiceAPI) GetFileOutline(projectID, path string) ([]*models.OutlineNode, error) {
+func (m *MockProjectServiceAPI) GetFileOutline(projectID, path string, depth int) ([]*models.OutlineNode, error) {
 	if m.GetFileOutlineFunc != nil {
-		return m.GetFileOutlineFunc(projectID, path)
+		return m.GetFileOutlineFunc(projectID, path, depth)
 	}
 	return nil, nil
 }

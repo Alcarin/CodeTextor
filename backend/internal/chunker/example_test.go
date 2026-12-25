@@ -159,7 +159,7 @@ func Add(a, b int) int {
 	// - Source code
 	//
 	// Raw source (84 chars):
-	// Enriched content (159 chars) is ready for embedding
+	// Enriched content (132 chars) is ready for embedding
 }
 
 // ExampleSemanticChunker_realFile demonstrates processing a real file.

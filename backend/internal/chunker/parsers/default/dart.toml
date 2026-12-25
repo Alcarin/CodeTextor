@@ -22,12 +22,15 @@ symbols = """
   name: (identifier) @name) @symbol.enum
 
 ; Top-level functions
-(source_file (function_signature name: (identifier) @name) @symbol.function)
-(source_file (getter_signature name: (identifier) @name) @symbol.function)
-(source_file (setter_signature name: (identifier) @name) @symbol.function)
+(function_declaration
+  (function_signature name: (identifier) @name)) @symbol.function
+(getter_declaration
+  (getter_signature name: (identifier) @name)) @symbol.function
+(setter_declaration
+  (setter_signature name: (identifier) @name)) @symbol.function
 
 ; Methods
-(class_member
+(method_declaration
   (method_signature
     [
       (function_signature name: (identifier) @name)
@@ -38,19 +41,19 @@ symbols = """
 ) @symbol.method
 
 ; Constructors
-(class_member
+(member_declaration
   (declaration
     (constructor_signature name: (identifier) @name)
   )
 ) @symbol.constructor
 
-(class_member
+(member_declaration
   (declaration
     (constant_constructor_signature name: (identifier) @name)
   )
 ) @symbol.constructor
 
-(class_member
+(method_declaration
   (method_signature
     (factory_constructor_signature
       (identifier) @name
@@ -58,7 +61,7 @@ symbols = """
   )
 ) @symbol.constructor
 
-(class_member
+(member_declaration
   (declaration
     (redirecting_factory_constructor_signature
       (identifier) @name
@@ -71,7 +74,7 @@ symbols = """
   (type_identifier) @name) @symbol.type
 
 ; Enum constants
-(enum_constant
+(enum_entry
   name: (identifier) @name) @symbol.constant
 """
 
