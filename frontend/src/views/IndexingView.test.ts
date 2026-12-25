@@ -197,4 +197,36 @@ describe('IndexingView.vue', () => {
     await wrapper.find('.cancel-stub').trigger('click');
     expect(wrapper.find('.project-form-modal-stub').exists()).toBe(false);
   });
+
+  it('triggers backend.reindexProject after confirming Reindex dialog', async () => {
+    currentProjectRef.value = mockProject();
+    backendMock.getIndexingProgress.mockResolvedValue({
+      totalFiles: 10,
+      processedFiles: 10,
+      currentFile: '',
+      status: 'idle',
+    });
+    const wrapper = mount(IndexingView, {
+      global: {
+        stubs: {
+          UiConfirmDialog: true,
+        },
+      },
+    });
+    await flushPromises();
+
+    const reindexBtn = wrapper.findAll('.summary-actions button').find((b) => b.text().includes('Reindex'));
+    expect(reindexBtn).toBeDefined();
+    await reindexBtn!.trigger('click');
+
+    const dialog = wrapper.findComponent({ name: 'UiConfirmDialog' });
+    expect(dialog.exists()).toBe(true);
+    expect(dialog.props('open')).toBe(true);
+
+    dialog.vm.$emit('confirm');
+    await flushPromises();
+
+    expect(backendMock.reindexProject).toHaveBeenCalledWith('p1');
+    expect(dialog.props('open')).toBe(false);
+  });
 });

@@ -2,7 +2,6 @@ package indexing
 
 import (
 	"CodeTextor/backend/internal/store"
-	"CodeTextor/backend/pkg/embedding"
 	"CodeTextor/backend/pkg/models"
 	"sync"
 	"sync/atomic"
@@ -27,7 +26,7 @@ func NewManager(eventEmitter func(string, interface{})) *Manager {
 // StartIndexer starts a new indexing job for a given project.
 // If an indexer is already running for the project, the existing one will be stopped first.
 // This method ensures that only one indexer runs per project at a time.
-func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePreview, vectorStore *store.VectorStore, client embedding.EmbeddingClient, onComplete func(models.IndexingStatus), onInitialScanComplete func(), onFileIndexed func(string)) error {
+func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePreview, vectorStore *store.VectorStore, clientProvider ClientProvider, hooks *WorkloadHooks, onComplete func(models.IndexingStatus), onInitialScanComplete func(), onFileIndexed func(string)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -36,7 +35,8 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		// If it's already indexing or in idle/watcher mode, don't stop it and don't restart it
 		// This prevents frontend "refresh" calls from killing a running indexer.
 		// Only stop if we specifically want to re-index (which is handled by StopIndexer calls before StartIndexer in ReindexProject).
-		if existingIndexer.progress.Status == models.IndexingStatusIndexing || existingIndexer.progress.Status == models.IndexingStatusIdle {
+		status := existingIndexer.GetProgress().Status
+		if status == models.IndexingStatusIndexing || status == models.IndexingStatusIdle {
 			return nil
 		}
 		// Otherwise, stop it normally (e.g. if it's in Error or somehow stuck)
@@ -45,10 +45,11 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 	}
 
 	// Create and register the new indexer
-	newIndexer, err := NewIndexer(project, vectorStore, client, m.eventEmitter)
+	newIndexer, err := NewIndexer(project, vectorStore, clientProvider, m.eventEmitter)
 	if err != nil {
 		return err
 	}
+	newIndexer.WorkloadHooks = hooks
 	newIndexer.OnInitialScanComplete = onInitialScanComplete
 	newIndexer.OnFileIndexed = onFileIndexed
 	m.projectIndexers[project.ID] = newIndexer

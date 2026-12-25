@@ -79,6 +79,7 @@ func LoadProjectMetadata(dbPath string) (*models.Project, error) {
 	if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
 		return nil, fmt.Errorf("failed to parse project config for %s: %w", id, err)
 	}
+	config.ExcludePatterns = dedupeExcludePatterns(config.ExcludePatterns)
 
 	project := &models.Project{
 		ID:          id,
@@ -111,7 +112,9 @@ func saveProjectMetadataWithDB(db *sql.DB, project *models.Project) error {
 	if project == nil {
 		return fmt.Errorf("project cannot be nil")
 	}
-	configBytes, err := json.Marshal(project.Config)
+	cfgToSave := project.Config
+	cfgToSave.ExcludePatterns = dedupeExcludePatterns(cfgToSave.ExcludePatterns)
+	configBytes, err := json.Marshal(cfgToSave)
 	if err != nil {
 		return fmt.Errorf("failed to marshal project config: %w", err)
 	}
@@ -158,4 +161,24 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+func dedupeExcludePatterns(patterns []string) []string {
+	if len(patterns) == 0 {
+		return patterns
+	}
+	seen := make(map[string]struct{}, len(patterns))
+	out := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
 }

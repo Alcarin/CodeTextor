@@ -317,7 +317,7 @@ func (sc *SemanticChunker) createGapOrSplit(lines []string, filePath, language s
 		}
 	}
 
-	if prev.TokenCount < preferred {
+	if prev.TokenCount < preferred && prev.TokenCount+gapChunk.TokenCount <= preferred {
 		prev.SourceCode = mergeGapAfterChunk(prev.SourceCode, gapChunk.SourceCode)
 		prev.EndLine = gapChunk.EndLine
 		prev.EndByte = gapChunk.EndByte

@@ -128,15 +128,12 @@ type ProjectService struct {
 	mu                sync.Mutex
 	eventEmitter      func(string, interface{})
 	modelDownloader   *embedding.Downloader
-	embeddingClients  map[string]embedding.EmbeddingClient
-	loadingClients    map[string]chan struct{} // ModelID -> Channel that closes when loading is done
-	clientsMu         sync.Mutex
+	coordinator       *EmbeddingCoordinator
 	enableONNXRuntime bool
 	onnxRuntimePath   string
 	activeONNXPath    string
-	heavyTasks        map[string]bool // ProjectID -> is running a heavy task (reindex)
-	initialSystemVRAM int             // VRAM baseline (system + non-app) in MB
 	linkerService     *LinkerService
+	queryCache        *queryEmbeddingCache
 	extensionsCache   []string
 	extensionsMu      sync.Mutex
 }
@@ -189,10 +186,8 @@ func NewProjectService(ctx context.Context) (*ProjectService, error) {
 		vectorStores:      make(map[string]*store.VectorStore),
 		eventEmitter:      eventEmitter,
 		modelDownloader:   embedding.NewDownloader(),
-		embeddingClients:  make(map[string]embedding.EmbeddingClient),
-		loadingClients:    make(map[string]chan struct{}),
-		heavyTasks:        make(map[string]bool),
 		linkerService:     NewLinkerService(),
+		queryCache:        newQueryEmbeddingCache(64),
 		enableONNXRuntime: false,
 	}
 
@@ -207,6 +202,9 @@ func NewProjectService(ctx context.Context) (*ProjectService, error) {
 	service.enableONNXRuntime = detectONNXRuntimeAvailability()
 	service.activeONNXPath = embedding.ActiveSharedLibraryPath()
 
+	service.coordinator = NewEmbeddingCoordinator(service.createEmbeddingClient)
+	service.coordinator.StartCleaner()
+
 	if err := service.ensureDefaultEmbeddingModels(); err != nil {
 		log.Printf("Warning: failed to seed embedding model catalog: %v", err)
 	}
@@ -217,13 +215,6 @@ func NewProjectService(ctx context.Context) (*ProjectService, error) {
 			log.Printf("Warning: failed to initialize auto-indexing: %v", err)
 		}
 	}()
-
-	// Inizializza la baseline VRAM del sistema (OS + altre app già aperte)
-	service.initialSystemVRAM = embedding.GetTotalVRAMUsage()
-	log.Printf("VRAM Initial Baseline: %d MB", service.initialSystemVRAM)
-
-	// Start Eco-Mode cleaner to free VRAM during inactivity
-	go service.startEcoModeCleaner()
 
 	return service, nil
 }
@@ -770,6 +761,69 @@ func (s *ProjectService) embeddingUsageMatchesSelection(project *models.Project,
 	return true, nil
 }
 
+func dedupeStringSlice(lists ...[]string) []string {
+	total := 0
+	for _, l := range lists {
+		total += len(l)
+	}
+	seen := make(map[string]struct{}, total)
+	out := make([]string, 0, total)
+	for _, l := range lists {
+		for _, item := range l {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, exists := seen[trimmed]; exists {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func (s *ProjectService) effectiveProjectConfig(projectID string, cfg models.ProjectConfig) models.ProjectConfig {
+	effective := cfg
+	var giPatterns []string
+	if effective.UseGitIgnore {
+		if loaded, err := s.GetGitIgnorePatterns(projectID); err == nil {
+			giPatterns = loaded
+		}
+	}
+	effective.ExcludePatterns = dedupeStringSlice(
+		effective.ExcludePatterns,
+		models.DefaultLockfileExcludePatterns(),
+		giPatterns,
+	)
+	return effective
+}
+
+func (s *ProjectService) validateEmbeddingReady(project *models.Project) error {
+	if project.Config.EmbeddingModelInfo == nil {
+		if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
+			return err
+		}
+		if err := s.updateProjectMetadata(project); err != nil {
+			log.Printf("Failed to persist embedding metadata for %s: %v", project.ID, err)
+		}
+	}
+	meta := project.Config.EmbeddingModelInfo
+	if meta == nil {
+		return fmt.Errorf("project %s missing embedding model", project.ID)
+	}
+	switch strings.ToLower(meta.Backend) {
+	case "fastembed", "", "onnx":
+		if !s.enableONNXRuntime {
+			return fmt.Errorf("ONNX Runtime not detected: set the shared library path in Settings → Projects and restart CodeTextor to enable %s", meta.ID)
+		}
+	default:
+		return fmt.Errorf("embedding backend %s is not supported", meta.Backend)
+	}
+	return nil
+}
+
 // StartIndexing begins indexing files for a project.
 func (s *ProjectService) StartIndexing(projectID string) error {
 	project, err := s.GetProject(projectID)
@@ -777,13 +831,12 @@ func (s *ProjectService) StartIndexing(projectID string) error {
 		return err
 	}
 
-	// Use effective config with gitignore patterns merged if enabled
-	effectiveConfig := project.Config
-	if effectiveConfig.UseGitIgnore {
-		if giPatterns, err := s.GetGitIgnorePatterns(projectID); err == nil {
-			effectiveConfig.ExcludePatterns = append(effectiveConfig.ExcludePatterns, giPatterns...)
-		}
+	if err := s.validateEmbeddingReady(project); err != nil {
+		return fmt.Errorf("failed to initialize embedding model: %w", err)
 	}
+
+	// Use effective config with gitignore patterns merged if enabled
+	effectiveConfig := s.effectiveProjectConfig(projectID, project.Config)
 
 	files, err := s.GetFilePreviews(projectID, effectiveConfig)
 	if err != nil {
@@ -800,10 +853,12 @@ func (s *ProjectService) StartIndexing(projectID string) error {
 		return fmt.Errorf("failed to open vector store for outlining: %w", err)
 	}
 
-	client, err := s.getEmbeddingClient(project)
-	if err != nil {
-		return fmt.Errorf("failed to initialize embedding model: %w", err)
+	// Lazy ref-counted provider: avoids loading VRAM when 0 files changed,
+	// transparently recovers after Eco-Mode/LRU eviction, and tracks inFlight safely.
+	clientProvider := func(ctx context.Context) (embedding.EmbeddingClient, func(), error) {
+		return s.acquireEmbeddingClient(ctx, project, false)
 	}
+	hooks := s.makeWorkloadHooks()
 
 	onComplete := func(status models.IndexingStatus) {
 		// General completion (e.g. for overall progress status)
@@ -821,7 +876,7 @@ func (s *ProjectService) StartIndexing(projectID string) error {
 		}
 	}
 
-	if err := s.indexerManager.StartIndexer(project, files, vectorStore, client, onComplete, onInitialScanComplete, onFileIndexed); err != nil {
+	if err := s.indexerManager.StartIndexer(project, files, vectorStore, clientProvider, hooks, onComplete, onInitialScanComplete, onFileIndexed); err != nil {
 		return fmt.Errorf("failed to start indexer: %w", err)
 	}
 	return nil
@@ -868,28 +923,26 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 		return fmt.Errorf("failed to reset index for %s: %w", projectID, err)
 	}
 
-	files, err := s.GetFilePreviews(projectID, project.Config)
+	if err := s.validateEmbeddingReady(project); err != nil {
+		return fmt.Errorf("failed to initialize embedding model: %w", err)
+	}
+
+	effectiveConfig := s.effectiveProjectConfig(projectID, project.Config)
+	files, err := s.GetFilePreviews(projectID, effectiveConfig)
 	if err != nil {
 		return fmt.Errorf("failed to get file previews for reindexing: %w", err)
 	}
 
-	client, err := s.getEmbeddingClient(project)
-	if err != nil {
-		return fmt.Errorf("failed to initialize embedding model: %w", err)
-	}
+	projectCopy := *project
+	projectCopy.Config = effectiveConfig
+	project = &projectCopy
 
-	// Activate heavy task mode for this project to boost VRAM budget
-	s.clientsMu.Lock()
-	s.heavyTasks[projectID] = true
-	s.clientsMu.Unlock()
-	s.rebalanceBatchSizes()
+	clientProvider := func(ctx context.Context) (embedding.EmbeddingClient, func(), error) {
+		return s.acquireEmbeddingClient(ctx, project, false)
+	}
+	hooks := s.makeWorkloadHooks()
 
 	onComplete := func(status models.IndexingStatus) {
-		s.clientsMu.Lock()
-		delete(s.heavyTasks, projectID)
-		s.clientsMu.Unlock()
-		s.rebalanceBatchSizes()
-
 		log.Printf("Reindexing lifecycle update for project %s (Status: %v).", projectID, status)
 	}
 
@@ -906,12 +959,7 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 		}
 	}
 
-	if err := s.indexerManager.StartIndexer(project, files, vectorStore, client, onComplete, onInitialScanComplete, onFileIndexed); err != nil {
-		// If indexing failed to even start, ensure heavyTasks is cleaned up
-		s.clientsMu.Lock()
-		delete(s.heavyTasks, projectID)
-		s.clientsMu.Unlock()
-		s.rebalanceBatchSizes()
+	if err := s.indexerManager.StartIndexer(project, files, vectorStore, clientProvider, hooks, onComplete, onInitialScanComplete, onFileIndexed); err != nil {
 		return fmt.Errorf("failed to start indexer: %w", err)
 	}
 	return nil
@@ -958,11 +1006,21 @@ func (s *ProjectService) ensureEmbeddingModelSnapshot(config *models.ProjectConf
 	}
 
 	if _, ok := supportedEmbeddingModelIDs[strings.ToLower(config.EmbeddingModel)]; !ok {
-		log.Printf("Embedding model %s unsupported, falling back to default", config.EmbeddingModel)
-		config.EmbeddingModel = defaultFastEmbedModelID
+		// Allow user-registered custom models present in configStore before falling back.
+		if _, err := s.configStore.GetEmbeddingModel(config.EmbeddingModel); err != nil {
+			log.Printf("Embedding model %s unsupported, falling back to default", config.EmbeddingModel)
+			config.EmbeddingModel = defaultFastEmbedModelID
+		}
 	}
 
 	if config.EmbeddingModelInfo != nil && config.EmbeddingModelInfo.ID == config.EmbeddingModel {
+		// Sync prefixes from catalog if missing on an older persisted snapshot
+		if config.EmbeddingModelInfo.QueryPrefix == "" && config.EmbeddingModelInfo.PassagePrefix == "" {
+			if catalogMeta, err := s.configStore.GetEmbeddingModel(config.EmbeddingModel); err == nil && catalogMeta != nil {
+				config.EmbeddingModelInfo.QueryPrefix = catalogMeta.QueryPrefix
+				config.EmbeddingModelInfo.PassagePrefix = catalogMeta.PassagePrefix
+			}
+		}
 		return nil
 	}
 
@@ -993,10 +1051,49 @@ func (s *ProjectService) ensureEmbeddingModelSnapshot(config *models.ProjectConf
 	return nil
 }
 
-func (s *ProjectService) getEmbeddingClient(project *models.Project) (embedding.EmbeddingClient, error) {
+func (s *ProjectService) makeWorkloadHooks() *indexing.WorkloadHooks {
+	if s.coordinator == nil {
+		return nil
+	}
+	return &indexing.WorkloadHooks{
+		OnBulkStart:        s.coordinator.BeginBulkIndexing,
+		OnBulkEnd:          s.coordinator.EndBulkIndexing,
+		OnIncrementalStart: s.coordinator.BeginIncrementalUpdate,
+		OnIncrementalEnd:   s.coordinator.EndIncrementalUpdate,
+		WaitIfPaused:       s.coordinator.WaitIfBulkPaused,
+	}
+}
+
+func (s *ProjectService) createEmbeddingClient(meta *models.EmbeddingModelInfo) (embedding.EmbeddingClient, error) {
+	if meta == nil {
+		return nil, fmt.Errorf("embedding model metadata is required")
+	}
+
+	switch strings.ToLower(meta.Backend) {
+	case "fastembed", "":
+		if !s.enableONNXRuntime {
+			return nil, fmt.Errorf("FastEmbed models require ONNX Runtime. Install the shared library, set its path in Settings → Projects, and restart CodeTextor to enable %s.", meta.ID)
+		}
+		log.Printf("EmbeddingCoordinator: Initializing NEW FastEmbed client for %s", meta.ID)
+		return embedding.NewFastEmbedClient(meta)
+	case "onnx":
+		if !s.enableONNXRuntime {
+			loggedONNXWarning.Do(func() {
+				log.Printf("ONNX Runtime not detected: install the onnxruntime library, configure its path in Settings → Projects, and restart CodeTextor to enable FastEmbed/ONNX models.")
+			})
+			return nil, fmt.Errorf("ONNX Runtime not detected: set the shared library path in Settings → Projects and restart CodeTextor to enable %s", meta.ID)
+		}
+		log.Printf("EmbeddingCoordinator: Initializing NEW ONNX client for %s", meta.ID)
+		return embedding.NewONNXEmbeddingClient(meta)
+	default:
+		return nil, fmt.Errorf("embedding backend %s is not supported", meta.Backend)
+	}
+}
+
+func (s *ProjectService) acquireEmbeddingClient(ctx context.Context, project *models.Project, isSearch bool) (embedding.EmbeddingClient, func(), error) {
 	if project.Config.EmbeddingModelInfo == nil {
 		if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := s.updateProjectMetadata(project); err != nil {
 			log.Printf("Failed to persist embedding metadata for %s: %v", project.ID, err)
@@ -1005,141 +1102,26 @@ func (s *ProjectService) getEmbeddingClient(project *models.Project) (embedding.
 
 	meta := project.Config.EmbeddingModelInfo
 	if meta == nil {
-		return nil, fmt.Errorf("project %s missing embedding model", project.ID)
+		return nil, nil, fmt.Errorf("project %s missing embedding model", project.ID)
 	}
 
-	switch strings.ToLower(meta.Backend) {
-	case "fastembed", "":
-		if !s.enableONNXRuntime {
-			return nil, fmt.Errorf("FastEmbed models require ONNX Runtime. Install the shared library, set its path in Settings → Projects, and restart CodeTextor to enable %s.", meta.ID)
-		}
-
-		// 1. Check if already cached OR if it's currently loading
-		s.clientsMu.Lock()
-		client, ok := s.embeddingClients[meta.ID]
-		if ok {
-			s.clientsMu.Unlock()
-			log.Printf("GPU Cache: Reusing existing FastEmbed client for %s", meta.ID)
-			return client, nil
-		}
-
-		waitChan, isLoading := s.loadingClients[meta.ID]
-		if isLoading {
-			// Another thread is loading this model. Wait for it.
-			s.clientsMu.Unlock()
-			log.Printf("GPU Cache: Waiting for concurrent FastEmbed initialization of %s...", meta.ID)
-			<-waitChan
-
-			// Try again, now it should be in cache
-			return s.getEmbeddingClient(project)
-		}
-
-		// 2. Not cached and not loading, mark as "loading" and proceed
-		waitChan = make(chan struct{})
-		s.loadingClients[meta.ID] = waitChan
-		s.clientsMu.Unlock()
-
-		// Cleanup "loading" state and notify waiters
-		defer func() {
-			s.clientsMu.Lock()
-			delete(s.loadingClients, meta.ID)
-			close(waitChan)
-			s.clientsMu.Unlock()
-		}()
-
-		log.Printf("GPU Cache: Initializing NEW FastEmbed client for %s (VRAM will increase)", meta.ID)
-		newClient, err := embedding.NewFastEmbedClient(meta)
+	if strings.EqualFold(meta.Backend, "onnx") &&
+		(strings.TrimSpace(meta.LocalPath) == "" || !strings.EqualFold(meta.DownloadStatus, "ready")) {
+		updated, err := s.DownloadEmbeddingModel(meta.ID)
 		if err != nil {
-			return nil, fmt.Errorf("failed to initialize FastEmbed client for %s: %w", meta.ID, err)
+			return nil, nil, fmt.Errorf("failed to download ONNX model %s: %w", meta.ID, err)
 		}
-
-		s.clientsMu.Lock()
-		s.embeddingClients[meta.ID] = newClient
-		s.clientsMu.Unlock()
-
-		log.Printf("GPU Cache: Successfully initialized %s, triggering rebalance", meta.ID)
-		s.rebalanceBatchSizes()
-		return newClient, nil
-	case "onnx":
-		log.Printf("GPU Cache: Requesting ONNX client for %s", meta.ID)
-		if !s.enableONNXRuntime {
-			loggedONNXWarning.Do(func() {
-				log.Printf("ONNX Runtime not detected: install the onnxruntime library, configure its path in Settings → Projects, and restart CodeTextor to enable FastEmbed/ONNX models.")
-			})
-			return nil, fmt.Errorf("ONNX Runtime not detected: set the shared library path in Settings → Projects and restart CodeTextor to enable %s", meta.ID)
+		meta = updated.Clone()
+		project.Config.EmbeddingModelInfo = meta.Clone()
+		if err := s.updateProjectMetadata(project); err != nil {
+			log.Printf("Failed to update embedding metadata for %s: %v", project.ID, err)
 		}
-
-		if strings.TrimSpace(meta.LocalPath) == "" || !strings.EqualFold(meta.DownloadStatus, "ready") {
-			updated, err := s.DownloadEmbeddingModel(meta.ID)
-			if err != nil {
-				return nil, fmt.Errorf("failed to download ONNX model %s: %w", meta.ID, err)
-			}
-			meta = updated.Clone()
-			project.Config.EmbeddingModelInfo = meta.Clone()
-			if err := s.updateProjectMetadata(project); err != nil {
-				log.Printf("Failed to update embedding metadata for %s: %v", project.ID, err)
-			}
-		}
-
-		// 1. Check if already cached OR if it's currently loading
-		s.clientsMu.Lock()
-		client, ok := s.embeddingClients[meta.ID]
-		if ok {
-			if client.IsClosed() {
-				log.Printf("GPU Cache: Detected closed zombie client for %s, removing from cache", meta.ID)
-				delete(s.embeddingClients, meta.ID)
-			} else {
-				s.clientsMu.Unlock()
-				log.Printf("GPU Cache: Reusing existing ONNX client for %s", meta.ID)
-				return client, nil
-			}
-		}
-
-		waitChan, isLoading := s.loadingClients[meta.ID]
-		if isLoading {
-			// Another thread is loading this model. Wait for it with a timeout.
-			s.clientsMu.Unlock()
-			log.Printf("GPU Cache: Waiting for concurrent ONNX initialization of %s...", meta.ID)
-			
-			select {
-			case <-waitChan:
-				// Success, continue below
-			case <-time.After(60 * time.Second):
-				log.Printf("GPU Cache: Timeout waiting for ONNX initialization of %s", meta.ID)
-				return nil, fmt.Errorf("timeout waiting for embedding model initialization")
-			}
-
-			// Try again, now it should be in cache
-			return s.getEmbeddingClient(project)
-		}
-
-		// 2. Not cached and not loading, mark as "loading" and proceed
-		waitChan = make(chan struct{})
-		s.loadingClients[meta.ID] = waitChan
-		s.clientsMu.Unlock()
-
-		// Cleanup "loading" state and notify waiters
-		defer func() {
-			s.clientsMu.Lock()
-			delete(s.loadingClients, meta.ID)
-			close(waitChan)
-			s.clientsMu.Unlock()
-		}()
-
-		log.Printf("GPU Cache: Initializing NEW ONNX client for %s (VRAM will increase)", meta.ID)
-		newClient, err := embedding.NewONNXEmbeddingClient(meta)
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize ONNX model %s: %w", meta.ID, err)
-		}
-		s.clientsMu.Lock()
-		s.embeddingClients[meta.ID] = newClient
-		s.clientsMu.Unlock()
-
-		s.rebalanceBatchSizes()
-		return newClient, nil
-	default:
-		return nil, fmt.Errorf("embedding backend %s is not supported", meta.Backend)
 	}
+
+	if isSearch {
+		return s.coordinator.AcquireForSearch(ctx, meta)
+	}
+	return s.coordinator.AcquireForIndexing(ctx, meta)
 }
 
 func refreshModelLocalStatus(meta *models.EmbeddingModelInfo) {
@@ -1282,12 +1264,9 @@ func (s *ProjectService) DownloadEmbeddingModel(modelID string) (*models.Embeddi
 		return nil, err
 	}
 
-	s.clientsMu.Lock()
-	if client, ok := s.embeddingClients[modelID]; ok {
-		client.Close()
-		delete(s.embeddingClients, modelID)
+	if s.coordinator != nil {
+		s.coordinator.InvalidateModel(modelID)
 	}
-	s.clientsMu.Unlock()
 
 	return cloned, nil
 }
@@ -1342,17 +1321,34 @@ func (s *ProjectService) Search(projectID string, query string, k int) (*models.
 		return nil, err
 	}
 
-	client, err := s.getEmbeddingClient(project)
-	if err != nil {
-		return nil, err
+	if project.Config.EmbeddingModelInfo == nil {
+		if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
+			return nil, err
+		}
 	}
 
-	vecs, err := client.GenerateEmbeddings(context.Background(), []string{trimmed})
-	if err != nil || len(vecs) == 0 {
+	modelID := project.Config.EmbeddingModelInfo.ID
+	queryInput := trimmed
+	if project.Config.EmbeddingModelInfo.QueryPrefix != "" {
+		queryInput = project.Config.EmbeddingModelInfo.QueryPrefix + trimmed
+	}
+
+	queryVec, cached := s.queryCache.Get(modelID, queryInput)
+	if !cached {
+		client, release, err := s.acquireEmbeddingClient(context.Background(), project, true)
 		if err != nil {
-			return nil, fmt.Errorf("failed to embed query: %w", err)
+			return nil, err
 		}
-		return nil, fmt.Errorf("embedding client returned no vector")
+		vec, err := client.GenerateQueryEmbedding(context.Background(), queryInput)
+		release()
+		if err != nil || len(vec) == 0 {
+			if err != nil {
+				return nil, fmt.Errorf("failed to embed query: %w", err)
+			}
+			return nil, fmt.Errorf("embedding client returned no vector")
+		}
+		queryVec = vec
+		s.queryCache.Put(modelID, queryInput, queryVec)
 	}
 
 	vectorStore, err := s.GetVectorStore(projectID)
@@ -1360,7 +1356,7 @@ func (s *ProjectService) Search(projectID string, query string, k int) (*models.
 		return nil, err
 	}
 
-	results, err := vectorStore.SearchSimilarChunks(vecs[0], project.Config.EmbeddingModelInfo.ID, k)
+	results, err := vectorStore.SearchSimilarChunks(queryVec, modelID, k)
 	if err != nil {
 		return nil, err
 	}
@@ -1635,12 +1631,8 @@ func (s *ProjectService) GetFilePreviews(projectID string, config models.Project
 		finalConfig.RootPath = project.Config.RootPath
 	}
 
-	// Merge gitignore patterns if enabled
-	if finalConfig.UseGitIgnore {
-		if giPatterns, err := s.GetGitIgnorePatterns(projectID); err == nil {
-			finalConfig.ExcludePatterns = append(finalConfig.ExcludePatterns, giPatterns...)
-		}
-	}
+	// Merge lockfile defaults and gitignore patterns (deduplicated)
+	finalConfig = s.effectiveProjectConfig(projectID, finalConfig)
 
 	includePaths := resolveIncludePaths(finalConfig.RootPath, finalConfig.IncludePaths)
 
@@ -1736,12 +1728,8 @@ func (s *ProjectService) GetProjectStructure(projectID string, subPath string, d
 		finalConfig.RootPath = project.Config.RootPath
 	}
 
-	// Merge gitignore patterns if enabled
-	if finalConfig.UseGitIgnore {
-		if giPatterns, err := s.GetGitIgnorePatterns(projectID); err == nil {
-			finalConfig.ExcludePatterns = append(finalConfig.ExcludePatterns, giPatterns...)
-		}
-	}
+	// Merge lockfile defaults and gitignore patterns (deduplicated)
+	finalConfig = s.effectiveProjectConfig(projectID, finalConfig)
 
 	root := finalConfig.RootPath
 	cleanSub := filepath.ToSlash(filepath.Clean(subPath))
@@ -2805,14 +2793,9 @@ func (s *ProjectService) Close() error {
 			firstErr = err
 		}
 	}
-	s.clientsMu.Lock()
-	for id, client := range s.embeddingClients {
-		if err := client.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		delete(s.embeddingClients, id)
+	if s.coordinator != nil {
+		s.coordinator.Close()
 	}
-	s.clientsMu.Unlock()
 	return firstErr
 }
 
@@ -2849,12 +2832,7 @@ func (s *ProjectService) GrepSearch(projectID string, query string, isRegex bool
 	}
 	startTime := time.Now()
 
-	patterns := project.Config.ExcludePatterns
-	if project.Config.UseGitIgnore {
-		if giPatterns, err := s.GetGitIgnorePatterns(projectID); err == nil {
-			patterns = append(patterns, giPatterns...)
-		}
-	}
+	patterns := s.effectiveProjectConfig(projectID, project.Config).ExcludePatterns
 
 	totalMatches := 0
 	err = filepath.WalkDir(searchPath, func(path string, d os.DirEntry, err error) error {
@@ -2952,221 +2930,4 @@ func (s *ProjectService) searchInFile(path, root, query string, isRegex bool, re
 	}
 
 	return matches, scanner.Err()
-}
-
-// startEcoModeCleaner periodically checks for idle embedding clients and unloads them
-// to free up VRAM/RAM after 5 minutes of inactivity.
-func (s *ProjectService) startEcoModeCleaner() {
-	ticker := time.NewTicker(1 * time.Minute)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		s.clientsMu.Lock()
-		now := time.Now()
-		
-		var toUnload []embedding.EmbeddingClient
-		for id, client := range s.embeddingClients {
-			// If the model hasn't been used for more than 5 minutes and is idle, close it.
-			if now.Sub(client.LastActivity()) > 5*time.Minute && client.PendingWork() == 0 {
-				log.Printf("Eco-Mode: Marking idle embedding model %s for unloading", id)
-				toUnload = append(toUnload, client)
-				delete(s.embeddingClients, id)
-			}
-		}
-
-		if len(s.embeddingClients) == 0 && len(toUnload) > 0 {
-			// Ricalbriamo la baseline se stiamo scaricando gli ultimi modelli
-			s.initialSystemVRAM = embedding.GetTotalVRAMUsage()
-			log.Printf("Eco-Mode: Recalibrated system VRAM baseline to %d MB", s.initialSystemVRAM)
-		}
-		s.clientsMu.Unlock()
-
-		// Eseguiamo la chiusura effettiva fuori dal lock per evitare deadlock
-		if len(toUnload) > 0 {
-			for _, client := range toUnload {
-				if err := client.Close(); err != nil {
-					log.Printf("Error closing idle embedding client: %v", err)
-				}
-			}
-			s.rebalanceBatchSizes()
-		}
-	}
-}
-
-func (s *ProjectService) refreshVRAMBudget() int {
-	// Base batch is 128 (max), but we scale down if VRAM is tight.
-	totalGPU := embedding.DetectGPUVRAM()
-	if totalGPU <= 0 {
-		return 16 // Fallback
-	}
-
-	// Calcoliamo quanto CodeTextor può occupare realmente
-	// Capacità = Totale - (Baseline di Sistema + Margine Sicurezza)
-	safetyBuffer := 256
-	availableForApp := totalGPU - s.initialSystemVRAM - safetyBuffer
-
-	// Minimo vitale: almeno 1GB se possibile, o 512MB
-	if availableForApp < 512 {
-		availableForApp = 512
-	}
-
-	vramGB := float64(availableForApp) / 1024.0
-	// 12 batches per ogni GB "dedicato" all'app
-	budget := int(vramGB * 12.0)
-
-	log.Printf("VRAM Budget Analysis: GPU Total=%dMB, System Baseline=%dMB -> Dedicated App Capacity=%dMB -> Budget=%d",
-		totalGPU, s.initialSystemVRAM, availableForApp, budget)
-
-	// Cap globale di sicurezza per evitare frammentazione eccessiva
-	if budget > 128 {
-		budget = 128
-	}
-	if budget < 16 {
-		budget = 16
-	}
-	return budget
-}
-
-// rebalanceBatchSizes redistributes the global VRAM budget among all active clients.
-func (s *ProjectService) rebalanceBatchSizes() {
-	// 1. Gather all necessary data OUTSIDE the client lock to avoid deadlocks with other locks (like m.mu or s.mu)
-	projects, _ := s.ListProjects()
-	
-	indexerStatuses := make(map[string]bool)
-	for _, p := range projects {
-		indexerStatuses[p.ID] = s.indexerManager.IsProjectIndexing(p.ID)
-	}
-
-	s.clientsMu.Lock()
-	defer s.clientsMu.Unlock()
-
-	activeCount := len(s.embeddingClients)
-	if activeCount == 0 {
-		return
-	}
-
-	budget := s.refreshVRAMBudget()
-	now := time.Now()
-
-	// 2. Identify priority models and active models based on pre-gathered data
-	modelIsHeavy := make(map[string]bool)
-	modelHasIndexerWork := make(map[string]bool)
-	modelProjectCount := make(map[string]int)
-
-	for _, p := range projects {
-		if p.Config.EmbeddingModelInfo == nil {
-			continue
-		}
-		mID := p.Config.EmbeddingModelInfo.ID
-		modelProjectCount[mID]++
-		if s.heavyTasks[p.ID] {
-			modelIsHeavy[mID] = true
-		}
-		if indexerStatuses[p.ID] {
-			modelHasIndexerWork[mID] = true
-		}
-	}
-
-	type modelStatus struct {
-		isHeavy      bool
-		isActive     bool
-		projectCount int
-		client       embedding.EmbeddingClient
-	}
-
-	statuses := make(map[string]modelStatus)
-	heavyCount := 0
-	activeCountTotal := 0
-
-	for id, client := range s.embeddingClients {
-		isHeavy := modelIsHeavy[id]
-
-		// Un modello è attivo se: prova
-		// - Ha avuto attività negli ultimi 30 secondi
-		// - Ha dei chunk in attesa nel basket GPU (PendingWork)
-		// - Ha un indicizzatore che gli sta mandando file (modelHasIndexerWork)
-		// - È marcato come Heavy (reindex manuale)
-
-		hasGPUWork := client.PendingWork() > 0
-		hasIndexerWork := modelHasIndexerWork[id]
-		recentActivity := now.Sub(client.LastActivity()) < 30*time.Second
-
-		isActive := isHeavy || hasGPUWork || hasIndexerWork || recentActivity
-
-		statuses[id] = modelStatus{isHeavy, isActive, modelProjectCount[id], client}
-		if isHeavy {
-			heavyCount++
-		}
-		if isActive {
-			activeCountTotal++
-		}
-	}
-
-	if activeCountTotal == 0 {
-		activeCountTotal = len(s.embeddingClients)
-		// Se nessuno ha lavoro pendente né attività recente, li consideriamo tutti pronti
-		for id, status := range statuses {
-			status.isActive = true
-			statuses[id] = status
-		}
-	}
-
-	// 2. Calcola i batch size con priorità
-	// Regola: Heavy > Active > Idle
-	// Minimo assoluto: 2.
-
-	for id, status := range statuses {
-		targetBatch := 2 // Fallback minimo
-
-		if status.isHeavy {
-			// Il modello heavy cerca di prendersi la potenza di 2 massima che lasci almeno 2 a tutti gli altri
-			remainingBudget := budget - (len(s.embeddingClients)-1)*2
-			targetBatch = s.maxPowerOf2(remainingBudget)
-		} else if status.isActive && heavyCount == 0 {
-			// Se non ci sono heavy, i modelli attivi si dividono il budget
-			remainingBudget := budget / activeCountTotal
-			targetBatch = s.maxPowerOf2(remainingBudget)
-		} else {
-			// Idle o deprioritizzato da un heavy
-			targetBatch = 2
-		}
-
-		// Cap per singolo modello (evitiamo batch > 128 nel normale utilizzo se non richiesto)
-		if targetBatch > 128 {
-			targetBatch = 128
-		}
-		if targetBatch < 2 {
-			targetBatch = 2
-		}
-
-		oldBatch := status.client.GetBatchSize()
-		if oldBatch != targetBatch {
-			log.Printf("VRAM Budgeting: Modello %s -> Batch %d (era %d)", id, targetBatch, oldBatch)
-			status.client.SetBatchSize(targetBatch)
-		}
-	}
-
-	// 3. Log di riepilogo consolidato per trasparenza
-	log.Printf("VRAM Distribution Summary (Total Budget: %d):", budget)
-	for id, status := range statuses {
-		stateStr := "IDLE"
-		if status.isHeavy {
-			stateStr = "HEAVY"
-		} else if status.isActive {
-			stateStr = "ACTIVE"
-		}
-		log.Printf("  - %-30s: Batch %-3d [%s] (%d projects)", id, status.client.GetBatchSize(), stateStr, status.projectCount)
-	}
-}
-
-// maxPowerOf2 returns the largest power of 2 less than or equal to n.
-func (s *ProjectService) maxPowerOf2(n int) int {
-	if n < 2 {
-		return 2
-	}
-	p := 1
-	for p*2 <= n {
-		p *= 2
-	}
-	return p
 }

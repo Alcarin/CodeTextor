@@ -3,7 +3,21 @@ import { toast } from 'vue-sonner';
 import { backend } from '../api/backend';
 import type { EmbeddingCapabilities, EmbeddingModelInfo, Project } from '../types';
 
-const DEFAULT_EXCLUDES = ['**/.git', '**/.cache', '**/node_modules'];
+const DEFAULT_EXCLUDES = [
+  '**/.git',
+  '**/.cache',
+  '**/node_modules',
+  '*.lock',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'go.sum',
+  'packages.lock.json',
+  'Package.resolved',
+  'gradle.lockfile',
+  'vcpkg-lock.json',
+];
 
 export function generateSlug(text: string): string {
   return text

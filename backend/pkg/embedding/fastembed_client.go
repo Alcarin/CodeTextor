@@ -128,26 +128,50 @@ func (c *FastEmbedClient) batchWorker() {
 		pendingJobs = nil
 	}
 
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
+	const flushInterval = 50 * time.Millisecond
+	timer := time.NewTimer(flushInterval)
+	if !timer.Stop() {
+		<-timer.C
+	}
+	timerActive := false
+
+	stopTimer := func() {
+		if timerActive {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timerActive = false
+		}
+	}
 
 	for {
 		select {
 		case job, ok := <-c.jobChan:
 			if !ok {
+				stopTimer()
+				flush()
 				return
+			}
+			if len(pendingJobs) == 0 {
+				timer.Reset(flushInterval)
+				timerActive = true
 			}
 			pendingTexts = append(pendingTexts, job.texts...)
 			pendingJobs = append(pendingJobs, job)
 
 			// If we reached a large enough batch, flush immediately
 			if len(pendingTexts) >= fastEmbedMaxBatchSize {
+				stopTimer()
 				flush()
-				ticker.Reset(50 * time.Millisecond)
 			}
-		case <-ticker.C:
+		case <-timer.C:
+			timerActive = false
 			flush()
 		case <-c.stopChan:
+			stopTimer()
 			flush()
 			return
 		}
@@ -186,6 +210,25 @@ func (c *FastEmbedClient) SetBatchSize(batchSize int) {
 		batchSize = 1
 	}
 	c.batchSize = batchSize
+}
+
+// ApplyWorkloadConfig updates dynamic batch parameters from the coordinator.
+func (c *FastEmbedClient) ApplyWorkloadConfig(cfg WorkloadConfig) {
+	if cfg.MaxBatchSize > 0 {
+		c.SetBatchSize(cfg.MaxBatchSize)
+	}
+}
+
+// GenerateQueryEmbedding embeds a single interactive query with immediate priority.
+func (c *FastEmbedClient) GenerateQueryEmbedding(ctx context.Context, text string) ([]float32, error) {
+	vecs, err := c.GenerateEmbeddings(ctx, []string{text})
+	if err != nil {
+		return nil, err
+	}
+	if len(vecs) == 0 {
+		return nil, fmt.Errorf("fastembed returned empty embedding")
+	}
+	return vecs[0], nil
 }
 
 // ModelID returns the unique identifier for the model used by this client.

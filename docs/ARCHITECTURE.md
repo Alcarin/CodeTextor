@@ -103,8 +103,9 @@ Configuration & Storage Root:
 - **Per-project snapshot**: When a project selects a model, the entire metadata record (including download status and local path) is serialized inside `project_meta.config_json`. Moving the `.db` to another machine guarantees the new installation can recreate the catalog entry and (re)download the required files automatically.
 - **Download orchestration**: The backend download helper streams the configured source URI (HTTP(S) or local path) into `<AppDataDir>/models/<id>/model.onnx` (or custom filenames), updating the catalog status (`pending`, `downloading`, `ready`, `missing`, `error`). Download progress events are emitted to the frontend so the UI can show a determinate modal; FastEmbed models fall back to Hugging Face mirrors when the public CDN fails. When a repository does not publish ONNX assets (e.g., `nomic-ai/nomic-embed-code`), the user can still add custom entries with manual SourceURI/Tokenizer paths.
 - **Dual backend (FastEmbed + ONNX)**: Both FastEmbed and pure ONNX entries rely on the same ONNX Runtime shared library. Every model—FastEmbed included—is downloaded explicitly via the Indexing view before it becomes available. When the runtime is missing, both sets of models are disabled in the UI and the backend falls back to the mock embedding client.
-- **ONNX runtime detection**: During startup, the backend attempts to initialize the `onnxruntime` shared library using the path stored in the config database. If successful, a single ONNX session per model ID is kept in memory.
-- **Dynamic VRAM-aware Batching (Native ONNX)**: For models using the native DirectML/CoreML backend, the system no longer uses a static batch size. The batch size is dynamically calculated using the formula `2^round(log2(Available_VRAM_GB * 8.0))` to ensure optimal power-of-2 alignment on modern GPUs.
+- **ONNX runtime detection, DXGI Discrete GPU Selection & Idle Efficiency**: During startup, the backend initializes the `onnxruntime` shared library using the path stored in the config database. Execution provider selection prefers **CUDA** over **DirectML** on Windows (falling back to CPU when no GPU is available). On Windows DirectML, native `dxgi.dll` enumeration (`EnumerateDXGIAdapters` / `DetectBestDirectMLAdapter`) picks the hardware adapter with the largest dedicated VRAM so dual-GPU laptops never accidentally run on an integrated GPU. ONNX thread-pool spin-waiting is disabled (`allow_spinning = 0`) and `SetMemPattern(false)` is used on DirectML to prevent dynamic-shape VRAM fragmentation and Shared GPU Memory spill.
+- **2-Lane Priority Pipeline & Token-Budget Batching (Native ONNX)**: `ONNXEmbeddingClient` keeps 2 overlapped goroutines (`tokenizerWorker` with zero artificial sleep timers + `gpuWorker`) with dedicated **High-Priority** lanes (`GenerateQueryEmbedding`) that pre-empt background indexing and immediately interrupt background inter-batch pacing. Each batch snaps sequence length to 5 power-of-2 buckets (`32, 64, 128, 256, 512`), sorts multi-chunk waves by length, and sizes sub-batches by a hardware/state-calibrated token budget (`512` CPU/<2GB, `2048` 4–6GB, `4096` 8–12GB, `8192` 16GB+).
+- **Model-aware Query & Passage Prefixes**: `EmbeddingModelInfo` supports optional `queryPrefix` and `passagePrefix` fields (preconfigured for E5, Nomic, and BGE families and configurable for custom models). Prefixes are applied only to text sent to the embedder while stored chunk content remains clean.
 - **Embedding Task Priorities**: CodeTextor uses a priority-based queue in `models/priority.go` to ensure UI responsiveness:
   - **PriorityHigh (2)**: User-initiated actions (e.g., semantic search/manual reindex) for immediate results.
   - **PriorityNormal (1)**: Default for initial project indexing and startup sync.
@@ -142,7 +143,7 @@ Configuration & Storage Root:
 - **Tree-sitter Parsing**: Language-agnostic AST extraction with 11+ language support
 - **Semantic Boundaries**: Chunks align with code structure (functions, classes, modules)
 - **Context Enrichment**: Attach file/package info, merge comments, include metadata headers
-- **Adaptive Sizing**: Split large chunks toward ~400 tokens (hard max 800), merge small ones (<100 tokens)
+- **Adaptive Model-Aware Sizing**: Dynamically normalizes chunk bounds to the active embedding model's `MaxSequenceLength` and `PassagePrefix` (targeting the optimal 256-token GPU/CPU bucket by default while clamping explicit overrides safely below the model ceiling so zero silent truncation occurs). Merges small adjacent chunks (<60 tokens by default) within the same semantic group.
 
 **Why not simple line-based chunking?**
 
@@ -166,39 +167,40 @@ The semantic chunking system consists of three main components:
    - **Precision Parsing**: Leverages Tree-sitter's `SetIncludedRanges` API. This powerful feature allows a sub-parser to focus on a specific byte range within the parent file while still having access to the full file's context. This is crucial for maintaining absolute line/byte offsets for symbols and chunks, eliminating the need for manual recalculation and ensuring accurate mapping back to the original source.
    - **Fallback Heuristics**: Custom rules for common short fragments (HTML, SQL) where statistical detection might lack sufficient context. These heuristics provide a quick and reliable way to identify languages in cases where `go-enry` might not have enough data for a confident prediction.
 
-3. **Enricher** (`backend/internal/chunker/enrichment.go`)
+3. **Enricher & Code-Aware Token Estimator** (`backend/internal/chunker/enrichment.go`, `backend/internal/chunker/token_estimator.go`)
    - `CodeChunk`: Structure containing enriched content + raw source code
    - `ChunkEnricher`: Transforms symbols into enriched chunks
    - Enrichment includes:
      - File path and language headers
      - Symbol metadata (name, kind, parent, visibility, signature)
      - Package name and imports
-     - Documentation/comments
-   - Token estimation (~1 token per 4 characters)
-   - Adaptive merge/split logic with enrichment overhead accounting
+     - Documentation/comments (attached only to the first fragment when a large symbol is split)
+   - Zero-allocation code-aware token estimation (`EstimateTokenCount`) accounting for camelCase/PascalCase subwords, punctuation/operators, digits, and non-ASCII/CJK scripts across BPE, SentencePiece, and WordPiece tokenizers
+   - Consistent merge/split ceiling with dynamic header overhead calculation and token-aware long-line splitting
 
 4. **Semantic Chunker** (`backend/internal/chunker/semantic_chunker.go`)
    - Public API for chunking: `ChunkFile(filePath, source) -> []CodeChunk`
    - Complete pipeline: Parse → Enrich → Merge → Split
    - Configurable via `ChunkConfig`:
-     - `MaxChunkSize`: 800 tokens (default)
-     - `MinChunkSize`: 100 tokens (default)
+     - `MaxChunkSize`: 240 tokens (default; normalized per model by `ResolveEffectiveChunkConfig`)
+     - `MinChunkSize`: 60 tokens (default)
      - `MergeSmallChunks`: true (default)
      - `IncludeComments`: true (default)
-   - Fallback to line-based chunking for unsupported file types
+   - Fallback to line-based chunking for unsupported file types (scaled to the normalized character budget via `FallbackTextChunkChars`)
 
 **Indexer Integration:**
 
-The indexer (`backend/pkg/indexing/indexer.go`) uses semantic chunking with intelligent change detection:
+The indexer (`backend/pkg/indexing/indexer.go`, `backend/pkg/indexing/chunk_config.go`) uses semantic chunking with intelligent change detection:
 
 - **Hash-based change detection**: Computes SHA-256 hash of file content using `utils.ComputeHash()`
 - **Skip unchanged files**: Compares current hash + mtime with database records to avoid re-indexing
+- **Chunk-level embedding deduplication**: Reuses stored embeddings for unchanged chunks within modified files when the embedding model ID matches
 - Checks if file is supported via `semanticChunker.IsSupported()`
 - Uses semantic chunks for supported files (enriched content for embedding)
 - Falls back to simple line-based chunking for unsupported formats
-- Configuration derived from project settings (`ChunkSizeMax`, `ChunkSizeMin`)
+- Configuration normalized via `ResolveEffectiveChunkConfig(project.Config)` against the selected built-in or custom model's `MaxSequenceLength` and `PassagePrefix`
 - **Incremental updates**: Deletes old chunks before re-indexing modified files
-- **Concurrent processing**: Semaphore-limited goroutines (10 concurrent operations) for parallel file processing
+- **3-stage decoupled pipeline**: Bounded CPU parsing workers feed double-buffered GPU wave collectors gated by a deadlock-free `chunkBudgetGate` (max 256 buffered chunks, 128-chunk / 64-file waves) into serialized SQLite transactions
 
 ### 3. Vector Indexing
 
@@ -273,7 +275,9 @@ sequenceDiagram
 - **Asynchronous Decoupling**: CPU tasks (parsing) and GPU tasks (embedding) run in separate worker pools.
 - **Explicit Backpressure (RAM Protection)**: The pipeline prevents OOM on super-massive files by capping `tokenChan` buffer sizes to `batchSize * 2`. Fast CPU workers block when the buffer fills, dynamically syncing to the tokenizer/GPU speed.
 - **Single-Threaded Tokenization**: Due to the non-thread-safe nature of internal CGO-bound NLP BPE tokenizers, the tokenization stage (`tokenizerWorker`) is locked to a single goroutine. This guarantees absolute stability and eliminates C++ panics (Tokenization Timeout/Data Races).
-- **Graceful GC Shutdown**: The `Eco-Mode` unloaded models do not explicitly close data channels (which causes `panic: send on closed channel` by trailing CPU workers). Instead they verify `PendingWork() == 0`, close via `stopChan`, and leave channel cleanup to the garbage collector.
+- **Holistic `EmbeddingCoordinator` (Counter-Derived FSM & Multi-Model LRU Eviction)**: A single coordinator derives the global workload state (`IDLE`, `SEARCH_ONLY`, `INCREMENTAL_WATCH`, `BULK_INDEXING`) deterministically from active job counters, dynamically tuning token budgets and interruptible pacing (`0ms` search, `15ms` incremental watch, `8ms` bulk). Resident footprint is estimated from actual `.onnx` file size (`× 2.2`) alongside hardware model-slot caps (`1` on CPU/≤6GB, `2` on 8–12GB, `3` on 16GB+). Every acquisition is reference-counted (`inFlight`), idle models are evicted LRU *before* loading a new model (with cooperative bulk-wave pausing if a high-priority search needs a swap on a 1-slot GPU), and Eco-Mode unloads idle models after 2 minutes (30s under >82% VRAM pressure).
+- **3-Stage Decoupled `Indexer` with Wave Collector**: `Stage 1 (CPU Parse, 2–4 workers)` parses and deduplicates chunks (0-new-chunk files bypass embedding directly to DB); `Stage 2 (Wave Collector)` aggregates chunks across up to 8 parsed files (64 chunks) into coherent GPU waves with automatic file-by-file fallback on error for blast-radius isolation; `Stage 3 (Single DB Writer)` serializes SQLite transactions.
+- **In-Memory Vector Cache & Query LRU**: `SearchSimilarChunks` lazily caches L2-normalized chunk embeddings in a compact flat `[]float32` slice in RAM (automatically invalidated on any write/delete/reset) so Phase 1 runs as a pure in-memory dot-product and Phase 2 hydrates only the top-`k` rows from SQLite. `ProjectService.Search` also caches the last 64 query embeddings in an LRU cache (keyed by model ID + prefixed query) to answer repeated searches in 0ms without waking idle ONNX sessions.
 - **Priority Queue**: User-initiated searches pre-empt background indexing tasks.
 - **Semantic Symbol IDs**: Instead of random hashes, symbols use deterministic IDs (`path|Lstart-end|name`). This allows external agents to reference code locations consistently without recalculating hashes.
 - **Fuzzy Resolution Fallback**: To improve resilience against imprecise AI queries, `nodeSource` includes a fuzzy resolver that parses ID components and searches for symbol/line intersections when an exact lookup fails.

@@ -33,6 +33,7 @@ type VectorStore struct {
 	dbPath    string
 	fileIDMu  sync.RWMutex
 	fileIDs   map[string]int64
+	vecCache  vectorCache
 }
 
 // ResetCache clears all in-memory file ID mappings.
@@ -238,6 +239,21 @@ func (s *VectorStore) SaveProjectMetadata(project *models.Project) error {
 	return saveProjectMetadataWithDB(s.db, project)
 }
 
+// UpdateProjectProgress updates only the indexing progress counters in project_meta
+// without overwriting config_json (preventing runtime-merged .gitignore/lockfile
+// patterns or stale snapshots from polluting persisted user settings).
+func (s *VectorStore) UpdateProjectProgress(projectID string, expectedFiles, processedFiles int32) error {
+	_, err := s.db.Exec(`
+		UPDATE project_meta
+		SET expected_files = ?, processed_files = ?
+		WHERE id = ?
+	`, expectedFiles, processedFiles, projectID)
+	if err != nil {
+		return fmt.Errorf("failed to update project progress: %w", err)
+	}
+	return nil
+}
+
 // Close closes the database connection.
 func (s *VectorStore) Close() error {
 	return s.db.Close()
@@ -246,6 +262,7 @@ func (s *VectorStore) Close() error {
 // InsertChunk inserts a new chunk into the database with semantic metadata.
 // If a chunk with the same file and line range already exists, it will be replaced.
 func (s *VectorStore) InsertChunk(chunk *models.Chunk) error {
+	defer s.vecCache.invalidate()
 	if chunk.ID == "" {
 		chunk.ID = uuid.New().String()
 	}
@@ -566,6 +583,7 @@ func (s *VectorStore) InsertFileTasksInTransaction(
 	outline []*models.OutlineNode,
 	usages []*models.SymbolUsage,
 ) (bool, error) {
+	defer s.vecCache.invalidate()
 	if file == nil {
 		return false, fmt.Errorf("file record cannot be nil")
 	}
@@ -878,6 +896,7 @@ func (s *VectorStore) ListPhysicalFilePaths() ([]string, error) {
 // If the file is not tracked, it succeeds silently.
 // RemoveFileAndArtifacts removes a file and its associated data. Returns the number of physical files removed.
 func (s *VectorStore) RemoveFileAndArtifacts(filePath string) (int64, error) {
+	defer s.vecCache.invalidate()
 	normalized, err := normalizeOutlinePath(filePath)
 	if err != nil {
 		return 0, err
@@ -946,6 +965,7 @@ func (s *VectorStore) PurgeOrphanedVirtualFiles() (int64, error) {
 // dirPath should be the absolute path to the directory.
 // RemoveDirectoryAndArtifacts removes all files under a directory and their associated data. Returns the number of physical files removed.
 func (s *VectorStore) RemoveDirectoryAndArtifacts(dirPath string) (int64, error) {
+	defer s.vecCache.invalidate()
 	normalized, err := normalizeOutlinePath(dirPath)
 	if err != nil {
 		return 0, err
@@ -1054,6 +1074,48 @@ func (s *VectorStore) GetAllOutlineTimestamps() (map[string]int64, error) {
 }
 
 // GetFileChunks retrieves all chunks for a given file path.
+// GetFileChunkEmbeddings returns a map of chunk content -> embedding vector for
+// a given file and embedding model, used for chunk-level deduplication during
+// incremental re-indexing.
+func (s *VectorStore) GetFileChunkEmbeddings(filePath, modelID string) (map[string][]float32, error) {
+	normalizedPath, err := normalizeOutlinePath(filePath)
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := s.db.Query(`
+		SELECT c.content, c.embedding
+		FROM chunks c
+		JOIN files f ON f.pk = c.file_id
+		WHERE f.path = ? AND c.embedding_model_id = ?
+	`, normalizedPath, modelID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query chunk embeddings for file %s: %w", normalizedPath, err)
+	}
+	defer rows.Close()
+
+	result := make(map[string][]float32)
+	var content string
+	var embBytes []byte
+	for rows.Next() {
+		if err := rows.Scan(&content, &embBytes); err != nil {
+			return nil, fmt.Errorf("failed to scan chunk embedding: %w", err)
+		}
+		if len(embBytes) == 0 {
+			continue
+		}
+		vec, err := byteSliceToFloat32Slice(embBytes)
+		if err != nil || len(vec) == 0 {
+			continue
+		}
+		result[content] = vec
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating file chunk embeddings: %w", err)
+	}
+	return result, nil
+}
+
 func (s *VectorStore) GetFileChunks(filePath string) ([]*models.Chunk, error) {
 	normalizedPath, err := normalizeOutlinePath(filePath)
 	if err != nil {
@@ -1316,6 +1378,7 @@ func (s *VectorStore) FindChunksFuzzy(filePath string, startLine, endLine int, s
 
 // DeleteFileChunks removes all chunks, symbols, and outline nodes associated with a file.
 func (s *VectorStore) DeleteFileChunks(filePath string) error {
+	defer s.vecCache.invalidate()
 	fileID, normalizedPath, err := s.resolveFileID(filePath, true)
 	if err != nil {
 		return err
@@ -1375,6 +1438,7 @@ func (s *VectorStore) RebuildChunkSymbolLinks(filePath string) error {
 
 // ResetProjectData removes all indexed artifacts (chunks, symbols, outlines, files).
 func (s *VectorStore) ResetProjectData() error {
+	defer s.vecCache.invalidate()
 	// Order is important: deleting from 'files' first would cascade to everything else,
 	// but we'll be' explicit to ensure all tables are wiped.
 	tables := []string{
@@ -1441,8 +1505,10 @@ func byteSliceToFloat32Slice(bytes []byte) ([]float32, error) {
 	return out, nil
 }
 
-// SearchSimilarChunks performs a brute-force cosine similarity search over chunks.
-// It filters by modelID to ensure valid vector comparisons.
+// SearchSimilarChunks performs a two-phase cosine similarity search over chunks.
+// Phase 1 scans only (id, embedding) with zero per-row float32 slice allocations
+// to find the top-k chunk IDs. Phase 2 hydrates full chunk metadata/content only
+// for those top-k rows, drastically reducing SQLite I/O and GC pressure.
 func (s *VectorStore) SearchSimilarChunks(queryEmbedding []float32, modelID string, k int) ([]*models.Chunk, error) {
 	if len(queryEmbedding) == 0 {
 		return nil, fmt.Errorf("query embedding is empty")
@@ -1452,41 +1518,67 @@ func (s *VectorStore) SearchSimilarChunks(queryEmbedding []float32, modelID stri
 		k = 10
 	}
 
-	rows, err := s.db.Query(`
+	queryNorm := dotProduct(queryEmbedding, queryEmbedding)
+	if queryNorm == 0 {
+		return nil, fmt.Errorf("query embedding has zero norm")
+	}
+	invQueryNorm := float32(1.0 / math.Sqrt(queryNorm))
+	queryNormalized := make([]float32, len(queryEmbedding))
+	for i, v := range queryEmbedding {
+		queryNormalized[i] = v * invQueryNorm
+	}
+
+	// Phase 1: In-memory compact vector scan (lazily populated from SQLite and
+	// invalidated automatically whenever chunks are modified).
+	if err := s.vecCache.ensureLoaded(s.db, modelID, len(queryEmbedding)); err != nil {
+		return nil, err
+	}
+	top := s.vecCache.topK(queryNormalized, k)
+
+	if len(top) == 0 {
+		return []*models.Chunk{}, nil
+	}
+
+	// Phase 2: Hydrate full chunk metadata only for the top-k IDs
+	scoreByID := make(map[string]float64, len(top))
+	placeholders := make([]string, len(top))
+	args := make([]interface{}, len(top))
+	for i, item := range top {
+		scoreByID[item.id] = item.score
+		placeholders[i] = "?"
+		args[i] = item.id
+	}
+
+	hydrateQuery := fmt.Sprintf(`
 		SELECT c.id, f.path, c.content, c.embedding, c.embedding_model_id, c.line_start, c.line_end, c.char_start, c.char_end,
 		       c.language, c.symbol_name, c.symbol_kind, c.parent, c.signature, c.visibility,
 		       c.package_name, c.doc_string, c.token_count, c.is_collapsed, c.source_code,
 		       c.created_at, c.updated_at
 		FROM chunks c
 		JOIN files f ON f.pk = c.file_id
-		WHERE c.embedding_model_id = ?
-	`, modelID)
+		WHERE c.id IN (%s)
+	`, strings.Join(placeholders, ","))
+
+	detailRows, err := s.db.Query(hydrateQuery, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query chunks for search: %w", err)
+		return nil, fmt.Errorf("failed to hydrate top-k chunks: %w", err)
 	}
-	defer rows.Close()
+	defer detailRows.Close()
 
-	queryNorm := dotProduct(queryEmbedding, queryEmbedding)
-	if queryNorm == 0 {
-		return nil, fmt.Errorf("query embedding has zero norm")
-	}
-	queryNorm = math.Sqrt(queryNorm)
-
-	top := newMinHeap(k)
-
-	for rows.Next() {
+	result := make([]*models.Chunk, 0, len(top))
+	for detailRows.Next() {
 		chunk := &models.Chunk{}
-		var embeddingBytes []byte
+		var embBytes []byte
 		var language, symbolName, symbolKind, parent, signature, visibility sql.NullString
 		var packageName, docString, sourceCode sql.NullString
 		var tokenCount sql.NullInt64
 		var isCollapsed sql.NullBool
 
-		err := rows.Scan(
+		if err := detailRows.Scan(
 			&chunk.ID,
 			&chunk.FilePath,
 			&chunk.Content,
-			&embeddingBytes,
+			&embBytes,
 			&chunk.EmbeddingModelID,
 			&chunk.LineStart,
 			&chunk.LineEnd,
@@ -1505,18 +1597,16 @@ func (s *VectorStore) SearchSimilarChunks(queryEmbedding []float32, modelID stri
 			&sourceCode,
 			&chunk.CreatedAt,
 			&chunk.UpdatedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan chunk for search: %w", err)
+		); err != nil {
+			return nil, fmt.Errorf("failed to scan hydrated chunk: %w", err)
 		}
 
-		vec, err := byteSliceToFloat32Slice(embeddingBytes)
+		vec, err := byteSliceToFloat32Slice(embBytes)
 		if err != nil {
 			return nil, err
 		}
 		chunk.Embedding = vec
 
-		// Assign nullable fields
 		if language.Valid {
 			chunk.Language = language.String
 		}
@@ -1551,20 +1641,38 @@ func (s *VectorStore) SearchSimilarChunks(queryEmbedding []float32, modelID stri
 			chunk.SourceCode = sourceCode.String
 		}
 
-		if len(vec) == 0 {
-			continue
-		}
-		score := cosineSimilarity(queryEmbedding, vec, queryNorm)
-		chunk.Similarity = score
-		top.Push(chunk)
+		chunk.Similarity = scoreByID[chunk.ID]
+		result = append(result, chunk)
+	}
+	if err := detailRows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating hydrated rows: %w", err)
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating search rows: %w", err)
-	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Similarity > result[j].Similarity
+	})
 
-	result := top.Sorted()
 	return result, nil
+}
+
+// cosineSimilarityBytes computes cosine similarity directly from a little-endian
+// float32 BLOB without allocating an intermediate []float32 slice.
+func cosineSimilarityBytes(query []float32, embBytes []byte, normA float64) float64 {
+	n := len(query)
+	if n == 0 || len(embBytes) != n*4 || normA == 0 {
+		return 0
+	}
+	var dot, normB float64
+	for i := 0; i < n; i++ {
+		off := i * 4
+		v := float64(math.Float32frombits(binary.LittleEndian.Uint32(embBytes[off : off+4])))
+		dot += float64(query[i]) * v
+		normB += v * v
+	}
+	if normB == 0 {
+		return 0
+	}
+	return dot / (normA * math.Sqrt(normB))
 }
 
 func cosineSimilarity(a []float32, b []float32, normA float64) float64 {

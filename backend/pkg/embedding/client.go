@@ -5,9 +5,19 @@ import (
 	"time"
 )
 
+// WorkloadConfig defines dynamic resource parameters pushed by EmbeddingCoordinator
+// whenever the global application FSM state or available VRAM changes.
+type WorkloadConfig struct {
+	MaxTokensPerBatch int
+	MaxBatchSize      int
+	InterBatchPause   time.Duration
+}
+
 // EmbeddingClient is the interface for any embedding service client.
 type EmbeddingClient interface {
 	GenerateEmbeddings(ctx context.Context, texts []string) ([][]float32, error)
+	GenerateQueryEmbedding(ctx context.Context, text string) ([]float32, error)
+	ApplyWorkloadConfig(cfg WorkloadConfig)
 	GetBatchSize() int
 	SetBatchSize(batchSize int)
 	Close() error

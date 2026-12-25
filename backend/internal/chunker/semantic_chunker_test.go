@@ -316,7 +316,7 @@ func TestSemanticChunkerConfigUpdate(t *testing.T) {
 	chunker := NewSemanticChunker(DefaultChunkConfig())
 
 	originalConfig := chunker.GetConfig()
-	assert.Equal(t, 800, originalConfig.MaxChunkSize)
+	assert.Equal(t, 240, originalConfig.MaxChunkSize)
 
 	// Update config
 	newConfig := originalConfig

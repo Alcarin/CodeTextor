@@ -86,8 +86,9 @@ func (e *ChunkEnricher) updateSymbolSummary(chunk *CodeChunk) {
 
 	names := make([]string, 0, len(chunk.Symbols))
 	for _, sym := range chunk.Symbols {
-		if sym.Name != "" {
-			names = append(names, fmt.Sprintf("%s (%s)", sym.Name, sym.Kind))
+		label := sanitizeSymbolLabel(sym.Name, 60)
+		if label != "" {
+			names = append(names, fmt.Sprintf("%s (%s)", label, sym.Kind))
 		} else {
 			names = append(names, string(sym.Kind))
 		}
@@ -97,6 +98,17 @@ func (e *ChunkEnricher) updateSymbolSummary(chunk *CodeChunk) {
 	chunk.SymbolKind = SymbolKind("group")
 }
 
+func sanitizeSymbolLabel(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if strings.ContainsAny(s, "\r\n\t") {
+		s = strings.Join(strings.Fields(s), " ")
+	}
+	return truncateString(s, maxLen)
+}
+
 func truncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
@@ -104,7 +116,11 @@ func truncateString(s string, maxLen int) string {
 	if maxLen < 3 {
 		return s[:maxLen]
 	}
-	return s[:maxLen-3] + "..."
+	cut := maxLen - 3
+	for cut > 0 && (s[cut]&0xC0) == 0x80 {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func (e *ChunkEnricher) buildEnrichedContentFromChunk(chunk *CodeChunk) string {
@@ -118,22 +134,23 @@ func (e *ChunkEnricher) buildEnrichedContentFromChunk(chunk *CodeChunk) string {
 		builder.WriteString("# Symbols: ")
 		symbolEntries := make([]string, 0, len(chunk.Symbols))
 		for _, sym := range chunk.Symbols {
-			if sym.Name != "" {
-				symbolEntries = append(symbolEntries, fmt.Sprintf("%s (%s)", sym.Name, sym.Kind))
+			label := sanitizeSymbolLabel(sym.Name, 60)
+			if label != "" {
+				symbolEntries = append(symbolEntries, fmt.Sprintf("%s (%s)", label, sym.Kind))
 			} else {
 				symbolEntries = append(symbolEntries, string(sym.Kind))
 			}
 		}
-		builder.WriteString(strings.Join(symbolEntries, ", "))
+		builder.WriteString(truncateString(strings.Join(symbolEntries, ", "), 160))
 		builder.WriteString("\n")
 	} else if chunk.SymbolName != "" {
-		builder.WriteString(fmt.Sprintf("# Symbol: %s\n", chunk.SymbolName))
+		builder.WriteString(fmt.Sprintf("# Symbol: %s\n", sanitizeSymbolLabel(chunk.SymbolName, 100)))
 	}
 
 	builder.WriteString("\n")
 
-	// Docstrings/comments
-	if e.config.IncludeComments && chunk.DocString != "" {
+	// Docstrings/comments (skip if already embedded in SourceCode via leading comment attachment)
+	if e.config.IncludeComments && chunk.DocString != "" && !docAlreadyInSource(chunk.DocString, chunk.SourceCode) {
 		docLines := strings.Split(chunk.DocString, "\n")
 		for _, line := range docLines {
 			builder.WriteString("// ")
@@ -166,7 +183,7 @@ func (e *ChunkEnricher) EnrichParseResult(result *ParseResult) []CodeChunk {
 	// Extract package name from metadata if available
 	packageName := result.Metadata["package"]
 
-	skipSymbol := computeSkippableSymbols(result.Symbols)
+	skipSymbol := computeSkippableSymbols(result.Symbols, result.Language)
 
 	// Track occurrences of the same span/name to keep IDs unique (same as outline builder)
 	idCounters := make(map[string]int)
@@ -278,7 +295,17 @@ func (e *ChunkEnricher) MergeSmallChunks(chunks []CodeChunk) []CodeChunk {
 	var merged []CodeChunk
 	var current *CodeChunk
 	currentWasMerged := false
-	targetSize := e.preferredChunkSize()
+	maxSize := e.effectiveMaxChunkSize()
+	verySmallThreshold := 50
+	if e.config.MinChunkSize > 0 && e.config.MinChunkSize < verySmallThreshold {
+		verySmallThreshold = e.config.MinChunkSize
+	}
+	if maxThird := maxSize / 3; maxThird > 0 && maxThird < verySmallThreshold {
+		verySmallThreshold = maxThird
+	}
+	if verySmallThreshold < 10 {
+		verySmallThreshold = 10
+	}
 
 	for i := 0; i < len(chunks); i++ {
 		chunk := chunks[i]
@@ -293,15 +320,14 @@ func (e *ChunkEnricher) MergeSmallChunks(chunks []CodeChunk) []CodeChunk {
 		// Check if we should merge this chunk with the current one
 		// Merge if:
 		// 1. Both chunks are below MinChunkSize, OR
-		// 2. Current chunk is very small (<50 tokens), hasn't already been merged, and the merge won't exceed MaxChunkSize, OR
-		// 3. Incoming chunk is very small (<50 tokens) and merging won't exceed MaxChunkSize
-		verySmallThreshold := 50
-		wouldExceedMax := (current.TokenCount + chunk.TokenCount) > e.config.MaxChunkSize
+		// 2. Current chunk is very small, hasn't already been merged, and the merge won't exceed maxSize, OR
+		// 3. Incoming chunk is very small and merging won't exceed maxSize
+		wouldExceedMax := (current.TokenCount + chunk.TokenCount) > maxSize
 		currentTiny := current.TokenCount < verySmallThreshold
 		incomingTiny := chunk.TokenCount < verySmallThreshold
 		bothBelowMin := current.TokenCount < e.config.MinChunkSize && chunk.TokenCount < e.config.MinChunkSize
 
-		if current.TokenCount >= targetSize {
+		if current.TokenCount >= maxSize {
 			merged = append(merged, *current)
 			current = &chunk
 			currentWasMerged = false
@@ -324,10 +350,10 @@ func (e *ChunkEnricher) MergeSmallChunks(chunks []CodeChunk) []CodeChunk {
 		}
 
 		// If the incoming chunk is tiny but couldn't merge with the previous chunk (e.g. the merge
-		// would exceed MaxChunkSize), try to merge it with the next chunk to avoid isolated tiny chunks.
+		// would exceed maxSize), try to merge it with the next chunk to avoid isolated tiny chunks.
 		if chunk.TokenCount < verySmallThreshold && i+1 < len(chunks) {
 			nextChunk := chunks[i+1]
-			forwardWouldExceedMax := (chunk.TokenCount + nextChunk.TokenCount) > e.config.MaxChunkSize
+			forwardWouldExceedMax := (chunk.TokenCount + nextChunk.TokenCount) > maxSize
 			forwardShouldMerge := chunk.FilePath == nextChunk.FilePath &&
 				chunk.Language == nextChunk.Language &&
 				chunkSemanticGroup(chunk) == chunkSemanticGroup(nextChunk) &&
@@ -343,7 +369,7 @@ func (e *ChunkEnricher) MergeSmallChunks(chunks []CodeChunk) []CodeChunk {
 			}
 		}
 
-		if current.TokenCount >= targetSize {
+		if current.TokenCount >= maxSize {
 			merged = append(merged, *current)
 			current = nil
 			continue
@@ -483,54 +509,119 @@ func isStyleKind(kind SymbolKind) bool {
 	}
 }
 
-func (e *ChunkEnricher) preferredChunkSize() int {
+func (e *ChunkEnricher) effectiveMaxChunkSize() int {
 	size := e.config.MaxChunkSize
 	if size <= 0 {
-		size = 800
+		size = DefaultChunkConfig().MaxChunkSize
 	}
-	preferred := size / 2
-	if preferred <= 0 {
-		preferred = size
+	if size < 20 {
+		size = 20
 	}
-	if e.config.MinChunkSize > 0 && preferred < e.config.MinChunkSize {
-		preferred = e.config.MinChunkSize
-	}
-	if preferred < 100 {
-		preferred = 100
-	}
-	return preferred
+	return size
 }
 
-func computeSkippableSymbols(symbols []Symbol) []bool {
-	hasChildren := make([]bool, len(symbols))
+func (e *ChunkEnricher) preferredChunkSize() int {
+	return e.effectiveMaxChunkSize()
+}
 
+func computeSkippableSymbols(symbols []Symbol, fileLanguage string) []bool {
+	skip := make([]bool, len(symbols))
+
+	// Helper: returns true if symbol s will be skipped anyway as a local var/const or markdown link.
+	isDroppedLeaf := func(s Symbol) bool {
+		if s.Kind == SymbolMarkdownLink {
+			return true
+		}
+		if (s.Kind == SymbolVariable || s.Kind == SymbolConstant) && s.Parent != "" {
+			return true
+		}
+		return false
+	}
+
+	// Pass 1: Skip container symbols whose body is already broken down into child symbols
+	// (prevents 2x-4x chunk duplication on nested JSON objects, TS/Java/Python classes, HTML/Vue blocks).
 	for i := range symbols {
+		if isDroppedLeaf(symbols[i]) {
+			continue
+		}
 		switch symbols[i].Kind {
-		case SymbolElement, SymbolScript, SymbolStyle, SymbolCSSRule, SymbolCSSMedia, SymbolCSSKeyframes:
+		case SymbolElement, SymbolScript, SymbolStyle, SymbolCSSRule, SymbolCSSMedia, SymbolCSSKeyframes,
+			SymbolKind("property"), SymbolKind("object"), SymbolKind("array"),
+			SymbolClass, SymbolInterface, SymbolNamespace, SymbolModule:
 			for j := range symbols {
-				if i == j {
+				if i == j || isDroppedLeaf(symbols[j]) {
 					continue
 				}
 				if symbolContains(symbols[i], symbols[j]) {
-					hasChildren[i] = true
+					skip[i] = true
 					break
 				}
 			}
 		case SymbolMarkdownHeading:
 			for j := range symbols {
-				if i == j {
+				if i == j || isDroppedLeaf(symbols[j]) {
 					continue
 				}
 				if symbols[j].Parent == symbols[i].Name &&
 					symbols[j].StartLine >= symbols[i].StartLine {
-					hasChildren[i] = true
+					skip[i] = true
 					break
 				}
 			}
 		}
 	}
 
-	return hasChildren
+	// Pass 2: Skip nested/embedded symbols inside an executable code unit
+	// (e.g., SQL table/query symbols extracted from string literals inside Go/TS/Python methods,
+	// or inner helper symbols already covered verbatim by the enclosing function's chunk).
+	for i := range symbols {
+		if skip[i] || isDroppedLeaf(symbols[i]) {
+			continue
+		}
+		if symbols[i].Kind != SymbolFunction && symbols[i].Kind != SymbolMethod {
+			continue
+		}
+		for j := range symbols {
+			if i == j || skip[j] {
+				continue
+			}
+			if symbolContains(symbols[i], symbols[j]) {
+				skip[j] = true
+				continue
+			}
+			// Embedded sub-language symbols (e.g., SQL parsed across multiple string ranges)
+			// can span past a single method's end byte; skip if their start falls inside this method.
+			if fileLanguage != "" && symbols[j].Language != "" && symbols[j].Language != fileLanguage &&
+				symbolStartsInside(symbols[i], symbols[j]) {
+				skip[j] = true
+			}
+		}
+	}
+
+	return skip
+}
+
+func symbolStartsInside(parent, child Symbol) bool {
+	if parent.StartByte != 0 || parent.EndByte != 0 {
+		return child.StartByte >= parent.StartByte && child.StartByte < parent.EndByte
+	}
+	return child.StartLine >= parent.StartLine && child.StartLine <= parent.EndLine
+}
+
+func docAlreadyInSource(docString, sourceCode string) bool {
+	if docString == "" || sourceCode == "" {
+		return false
+	}
+	for _, rawLine := range strings.Split(docString, "\n") {
+		cleaned := strings.TrimSpace(rawLine)
+		cleaned = strings.TrimLeft(cleaned, "/*#<!- \t")
+		cleaned = strings.TrimSpace(cleaned)
+		if len(cleaned) < 4 {
+			continue
+		}
+		return strings.Contains(sourceCode, cleaned)
+	}
+	return false
 }
 
 func symbolContains(parent, child Symbol) bool {
@@ -594,51 +685,59 @@ func (e *ChunkEnricher) splitChunk(chunk CodeChunk, targetTokens int) []CodeChun
 	lines := strings.Split(chunk.SourceCode, "\n")
 	var result []CodeChunk
 	var currentLines []string
-	enrichmentOverhead := 50
 	if targetTokens <= 0 {
-		targetTokens = 400
+		targetTokens = e.effectiveMaxChunkSize()
 	}
-	maxSourceTokens := targetTokens - enrichmentOverhead
-	if maxSourceTokens < 10 {
-		maxSourceTokens = 10
+
+	firstHeaderOverhead := e.estimateHeaderOverhead(chunk, true)
+	contHeaderOverhead := e.estimateHeaderOverhead(chunk, false)
+
+	maxSourceTokensFor := func(isFirstPart bool) int {
+		overhead := contHeaderOverhead
+		if isFirstPart {
+			overhead = firstHeaderOverhead
+		}
+		budget := targetTokens - overhead
+		if budget < 10 {
+			budget = 10
+		}
+		return budget
 	}
 
 	var currentTokens int
 	startLine := chunk.StartLine
 	currentByteOffset := chunk.StartByte
 	chunkStartByte := chunk.StartByte
+	emittedParts := 0
+
+	emitPart := func(partLines []string, sLine, eLine, sByte, eByte uint32, counter int) {
+		includeDoc := emittedParts == 0
+		emittedParts++
+		newChunk := e.createSplitChunk(chunk, partLines, sLine, eLine, sByte, eByte, counter, includeDoc)
+		result = e.appendBalancedChunk(result, newChunk, targetTokens)
+	}
 
 	for i, line := range lines {
 		lineTokens := estimateTokenCount(line)
 		lineByteLen := uint32(len(line))
+		maxSourceTokens := maxSourceTokensFor(emittedParts == 0)
 
 		if lineTokens > maxSourceTokens {
 			if len(currentLines) > 0 {
 				endLine := startLine + uint32(len(currentLines)) - 1
-				newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
-				result = e.appendBalancedChunk(result, newChunk, targetTokens)
+				emitPart(currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
 				currentLines = []string{}
 				currentTokens = 0
+				maxSourceTokens = maxSourceTokensFor(emittedParts == 0)
 			}
 
-			maxChars := maxSourceTokens * 4
-			runes := []rune(line)
-			subPartCounter := 1
+			subLines := splitLongLineByTokens(line, maxSourceTokens)
 			linePartByteOffset := currentByteOffset
-			for j := 0; j < len(runes); j += maxChars {
-				end := j + maxChars
-				if end > len(runes) {
-					end = len(runes)
-				}
-				subLine := string(runes[j:end])
+			currentLineNum := chunk.StartLine + uint32(i)
+			for subIdx, subLine := range subLines {
 				subLineByteLen := uint32(len(subLine))
-				currentLineNum := chunk.StartLine + uint32(i)
-
-				newChunk := e.createSplitChunk(chunk, []string{subLine}, currentLineNum, currentLineNum, linePartByteOffset, linePartByteOffset+subLineByteLen, subPartCounter)
-				result = e.appendBalancedChunk(result, newChunk, targetTokens)
-
+				emitPart([]string{subLine}, currentLineNum, currentLineNum, linePartByteOffset, linePartByteOffset+subLineByteLen, subIdx+1)
 				linePartByteOffset += subLineByteLen
-				subPartCounter++
 			}
 			currentByteOffset += lineByteLen + 1
 			startLine = chunk.StartLine + uint32(i) + 1
@@ -648,8 +747,7 @@ func (e *ChunkEnricher) splitChunk(chunk CodeChunk, targetTokens int) []CodeChun
 
 		if currentTokens+lineTokens > maxSourceTokens && len(currentLines) > 0 {
 			endLine := startLine + uint32(len(currentLines)) - 1
-			newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
-			result = e.appendBalancedChunk(result, newChunk, targetTokens)
+			emitPart(currentLines, startLine, endLine, chunkStartByte, currentByteOffset, 1)
 			currentLines = []string{}
 			currentTokens = 0
 			startLine = chunk.StartLine + uint32(i)
@@ -667,56 +765,109 @@ func (e *ChunkEnricher) splitChunk(chunk CodeChunk, targetTokens int) []CodeChun
 		if finalByte > chunk.EndByte {
 			finalByte = chunk.EndByte
 		}
-		newChunk := e.createSplitChunk(chunk, currentLines, startLine, endLine, chunkStartByte, finalByte, 1)
-		result = e.appendBalancedChunk(result, newChunk, targetTokens)
+		emitPart(currentLines, startLine, endLine, chunkStartByte, finalByte, 1)
 	}
 
 	return result
 }
 
-func (e *ChunkEnricher) createSplitChunk(original CodeChunk, lines []string, startLine, endLine, startByte, endByte uint32, counter int) CodeChunk {
+func (e *ChunkEnricher) estimateHeaderOverhead(original CodeChunk, includeDocString bool) int {
+	headerOnly := original
+	headerOnly.SourceCode = ""
+	if !includeDocString {
+		headerOnly.DocString = ""
+	}
+	// +4 tokens reserve for the "[start-end]" range suffix added to SymbolName
+	return estimateTokenCount(e.buildEnrichedContentFromChunk(&headerOnly)) + 4
+}
+
+func splitLongLineByTokens(line string, maxTokens int) []string {
+	if maxTokens < 10 {
+		maxTokens = 10
+	}
+	if estimateTokenCount(line) <= maxTokens {
+		return []string{line}
+	}
+
+	runes := []rune(line)
+	var parts []string
+	start := 0
+	for start < len(runes) {
+		// Start with an optimistic span (~2 runes/token) and adjust to fit maxTokens.
+		span := maxTokens * 2
+		if span < 8 {
+			span = 8
+		}
+		end := start + span
+		if end > len(runes) {
+			end = len(runes)
+		}
+
+		// Shrink if dense punctuation/subwords still exceed maxTokens.
+		for end > start+1 && estimateTokenCount(string(runes[start:end])) > maxTokens {
+			step := (end - start) / 4
+			if step < 1 {
+				step = 1
+			}
+			end -= step
+		}
+
+		// Grow modestly if prose/long tokens leave generous room in the budget.
+		for end < len(runes) {
+			next := end + span/2
+			if next > len(runes) {
+				next = len(runes)
+			}
+			if estimateTokenCount(string(runes[start:next])) > maxTokens {
+				break
+			}
+			end = next
+		}
+
+		parts = append(parts, string(runes[start:end]))
+		start = end
+	}
+	return parts
+}
+
+func (e *ChunkEnricher) createSplitChunk(original CodeChunk, lines []string, startLine, endLine, startByte, endByte uint32, counter int, includeDocString bool) CodeChunk {
 	split := original
 	split.StartLine = startLine
 	split.EndLine = endLine
 	split.StartByte = startByte
 	split.EndByte = endByte
+	if !includeDocString {
+		split.DocString = ""
+	}
 	split.SourceCode = strings.Join(lines, "\n")
+	split.SymbolName = truncateString(fmt.Sprintf("%s[%d-%d]", original.SymbolName, startLine, endLine), 100)
 	split.Content = e.buildEnrichedContentFromChunk(&split)
 	split.TokenCount = estimateTokenCount(split.Content)
 
 	// Ensure unique ID for fragments of the same line range
 	split.ID = utils.GenerateSymbolID(original.FilePath, startLine, endLine, original.SymbolName, counter)
-	split.SymbolName = truncateString(fmt.Sprintf("%s[%d-%d]", original.SymbolName, startLine, endLine), 100)
 
 	return split
 }
 
 func (e *ChunkEnricher) appendBalancedChunk(result []CodeChunk, chunk CodeChunk, target int) []CodeChunk {
-	maxSize := e.config.MaxChunkSize
-	if maxSize <= 0 {
-		maxSize = target * 2
-	}
+	maxSize := e.effectiveMaxChunkSize()
 	if chunk.TokenCount > maxSize && target > 20 {
 		nextTarget := target / 2
 		if nextTarget < 20 {
 			nextTarget = 20
 		}
-		subChunks := e.splitChunk(chunk, nextTarget)
-		return append(result, subChunks...)
+		if nextTarget < target {
+			subChunks := e.splitChunk(chunk, nextTarget)
+			if len(subChunks) > 1 {
+				return append(result, subChunks...)
+			}
+		}
 	}
 	return append(result, chunk)
 }
 
-// estimateTokenCount provides a rough estimate of token count for a string.
-// Uses a simple heuristic: 1 token ≈ 4 characters (common approximation for English text).
-// Code tends to be slightly more token-dense, but this is a reasonable estimate.
-//
-// Parameters:
-//   - text: The text to estimate tokens for
-//
-// Returns the estimated token count.
+// estimateTokenCount estimates token count using the code-aware estimator.
 func estimateTokenCount(text string) int {
-	// Simple heuristic: 1 token ≈ 4 characters
-	// This is a rough approximation but sufficient for chunking decisions
-	return len(text) / 4
+	return EstimateTokenCount(text)
 }

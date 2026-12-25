@@ -26,6 +26,7 @@ export function useIndexingView() {
   const sortKey = ref<'path' | 'symbols' | 'lines' | 'lastModified'>('path');
   const sortOrder = ref<1 | -1>(1);
   const isInitializing = ref(false);
+  const isReindexing = ref(false);
   let progressEventOff: (() => void) | null = null;
 
   const isIndexing = computed(() => progress.value.status === 'indexing');
@@ -123,13 +124,7 @@ export function useIndexingView() {
       try {
         await backend.setProjectIndexing(currentProject.value.id, true);
         await refreshCurrentProject();
-        const started = await triggerIndexingRun();
-        if (!started) {
-          await backend.setProjectIndexing(currentProject.value.id, false);
-          await refreshCurrentProject();
-          indexingEnabled.value = false;
-          return;
-        }
+        await loadProjectStats();
         indexingEnabled.value = true;
       } catch (error: any) {
         toast.error(error?.message || 'Failed to enable indexing');
@@ -146,6 +141,22 @@ export function useIndexingView() {
       } catch (error: any) {
         toast.error(error?.message || 'Failed to disable indexing');
       }
+    }
+  };
+
+  const reindexProject = async () => {
+    if (!currentProject.value || isReindexing.value) return;
+    isReindexing.value = true;
+    try {
+      await backend.reindexProject(currentProject.value.id);
+      toast.success('Full reindexing started');
+      await loadProjectStats();
+      await fetchIndexedFiles();
+    } catch (error: any) {
+      console.error('Failed to reindex project:', error);
+      toast.error(`Failed to reindex: ${error?.message || String(error)}`);
+    } finally {
+      isReindexing.value = false;
     }
   };
 
@@ -245,6 +256,7 @@ export function useIndexingView() {
     sortKey,
     sortOrder,
     isIndexing,
+    isReindexing,
     progressPercentage,
     hasCurrentProject,
     includePathsCount,
@@ -253,6 +265,7 @@ export function useIndexingView() {
     displayedFiles,
     toggleSort,
     toggleContinuousIndexing,
+    reindexProject,
     refreshAfterSettingsSave,
   };
 }

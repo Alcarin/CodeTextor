@@ -22,21 +22,38 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// ClientProvider lazily acquires a ref-counted EmbeddingClient (and transparently
+// recovers if Eco-Mode or multi-model eviction unloaded a previously idle client).
+// Callers MUST invoke release() once the embedding call returns.
+type ClientProvider func(ctx context.Context) (client embedding.EmbeddingClient, release func(), err error)
+
+// WorkloadHooks integrates the Indexer with a global EmbeddingCoordinator FSM
+// so bulk scans, incremental watcher updates, and cooperative preemption stay synchronized.
+type WorkloadHooks struct {
+	OnBulkStart        func(projectID, modelID string)
+	OnBulkEnd          func(projectID string)
+	OnIncrementalStart func(projectID, modelID string)
+	OnIncrementalEnd   func(projectID string)
+	WaitIfPaused       func(ctx context.Context, modelID string) error
+}
+
 // Indexer is responsible for indexing a single project.
 type Indexer struct {
-	project         *models.Project
-	progress        *models.IndexingProgress
-	stopChan        chan struct{}
-	ctx             context.Context
-	cancel          context.CancelFunc
-	watcher         *fsnotify.Watcher
-	semaphore       chan struct{}
-	embeddingClient embedding.EmbeddingClient
-	vectorStore     *store.VectorStore
-	parser          *chunker.Parser
-	semanticChunker *chunker.SemanticChunker
+	project          *models.Project
+	progress         *models.IndexingProgress
+	stopChan         chan struct{}
+	ctx              context.Context
+	cancel           context.CancelFunc
+	watcher          *fsnotify.Watcher
+	semaphore        chan struct{}
+	clientProvider   ClientProvider
+	WorkloadHooks    *WorkloadHooks
+	vectorStore      *store.VectorStore
+	semanticChunker  *chunker.SemanticChunker
+	chunkConfig      chunker.ChunkConfig
 	debounceMu       sync.Mutex
 	debounceTimers   map[string]*time.Timer
+	debounceDelay    time.Duration
 	eventEmitter     func(string, interface{})
 	embeddingModelID string
 	isInitialScan    bool
@@ -45,8 +62,9 @@ type Indexer struct {
 	OnInitialScanComplete func()
 	OnFileIndexed         func(filePath string)
 
-	dbWriteMu   sync.Mutex // Serializes writes to the single-writer SQLite DB
-	progressMu  sync.RWMutex // Protects access to non-atomic progress fields
+	dbWriteMu      sync.Mutex // Serializes writes to the single-writer SQLite DB
+	progressMu     sync.RWMutex // Protects access to non-atomic progress fields
+	lastStatusEmit atomic.Int64 // UnixNano of last throttled UI status event during bulk scan
 }
 
 // embeddingTask holds pre-processed file data ready for GPU embedding.
@@ -57,28 +75,88 @@ type embeddingTask struct {
 	dbSymbols    []*models.Symbol
 	dbUsages     []*models.SymbolUsage
 	outlineNodes []*models.OutlineNode
-	rawChunks    []string
+	rawChunks    []string // Only chunks that actually need new embeddings
+	embedIndices []int    // Maps rawChunks[k] -> dbChunks[embedIndices[k]]
+	budgetCost   int      // Chunk-budget tokens acquired while queued/embedding
 	fileRecord   *models.File
 	storeOutline bool
 	isNewFile    bool
 	embeddings   [][]float32 // Filled after GPU stage
 }
 
+// chunkBudgetGate enforces bounded chunk-based backpressure between CPU parsing
+// and GPU wave embedding so memory stays flat across both tiny (2-chunk) and
+// monolithic (500-chunk) files without ever deadlocking.
+type chunkBudgetGate struct {
+	mu       sync.Mutex
+	inFlight int
+	max      int
+	notify   chan struct{}
+}
+
+func newChunkBudgetGate(maxChunks int) *chunkBudgetGate {
+	if maxChunks < 1 {
+		maxChunks = 256
+	}
+	return &chunkBudgetGate{
+		max:    maxChunks,
+		notify: make(chan struct{}, 1),
+	}
+}
+
+func (g *chunkBudgetGate) Acquire(ctx context.Context, chunks int) (int, error) {
+	if chunks <= 0 {
+		return 0, nil
+	}
+	want := chunks
+	if want > g.max {
+		// Monolithic files larger than max acquire the full budget once inFlight drains,
+		// preventing deadlock while pausing sibling CPU workers.
+		want = g.max
+	}
+	for {
+		g.mu.Lock()
+		if g.inFlight == 0 || g.inFlight+want <= g.max {
+			g.inFlight += want
+			g.mu.Unlock()
+			return want, nil
+		}
+		g.mu.Unlock()
+
+		select {
+		case <-g.notify:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (g *chunkBudgetGate) Release(cost int) {
+	if cost <= 0 {
+		return
+	}
+	g.mu.Lock()
+	g.inFlight -= cost
+	if g.inFlight < 0 {
+		g.inFlight = 0
+	}
+	g.mu.Unlock()
+	select {
+	case g.notify <- struct{}{}:
+	default:
+	}
+}
+
 // NewIndexer creates a new Indexer for a project.
-func NewIndexer(project *models.Project, vectorStore *store.VectorStore, client embedding.EmbeddingClient, eventEmitter func(string, interface{})) (*Indexer, error) {
+func NewIndexer(project *models.Project, vectorStore *store.VectorStore, clientProvider ClientProvider, eventEmitter func(string, interface{})) (*Indexer, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
-	chunkConfig := chunker.ChunkConfig{
-		MaxChunkSize:      project.Config.ChunkSizeMax,
-		MinChunkSize:      project.Config.ChunkSizeMin,
-		CollapseThreshold: 500,
-		MergeSmallChunks:  true,
-		IncludeComments:   true,
-	}
+	chunkConfig := ResolveEffectiveChunkConfig(project.Config)
 
-	if client == nil {
+	if clientProvider == nil {
 		cancel()
-		return nil, fmt.Errorf("embedding client is required for project %s", project.ID)
+		return nil, fmt.Errorf("embedding client provider is required for project %s", project.ID)
 	}
 
 	modelID := strings.TrimSpace(project.Config.EmbeddingModel)
@@ -94,6 +172,8 @@ func NewIndexer(project *models.Project, vectorStore *store.VectorStore, client 
 		concurrencyLimit = 2
 	}
 
+	log.Printf("[%s] Indexer chunk config: min=%d max=%d tokens (model=%s)", project.Name, chunkConfig.MinChunkSize, chunkConfig.MaxChunkSize, modelID)
+
 	return &Indexer{
 		project:          project,
 		progress:         &models.IndexingProgress{Status: models.IndexingStatusIdle},
@@ -101,14 +181,42 @@ func NewIndexer(project *models.Project, vectorStore *store.VectorStore, client 
 		ctx:              ctx,
 		cancel:           cancel,
 		semaphore:        make(chan struct{}, concurrencyLimit),
-		embeddingClient:  client,
+		clientProvider:   clientProvider,
 		vectorStore:      vectorStore,
-		parser:           chunker.NewParser(chunkConfig),
 		semanticChunker:  chunker.NewSemanticChunker(chunkConfig),
+		chunkConfig:      chunkConfig,
 		debounceTimers:   make(map[string]*time.Timer),
+		debounceDelay:    2 * time.Second,
 		eventEmitter:     eventEmitter,
 		embeddingModelID: modelID,
 	}, nil
+}
+
+// generateEmbeddings lazily acquires a ref-counted EmbeddingClient and retries once
+// if the client was concurrently closed by Eco-Mode idle eviction.
+func (i *Indexer) generateEmbeddings(ctx context.Context, texts []string) ([][]float32, error) {
+	if len(texts) == 0 {
+		return [][]float32{}, nil
+	}
+
+	callOnce := func() ([][]float32, bool, error) {
+		client, release, err := i.clientProvider(ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		if release != nil {
+			defer release()
+		}
+		embeddings, err := client.GenerateEmbeddings(ctx, texts)
+		return embeddings, client.IsClosed(), err
+	}
+
+	embeddings, wasClosed, err := callOnce()
+	if err != nil && wasClosed && ctx.Err() == nil {
+		log.Printf("[%s] Embedding client was unloaded (Eco-Mode), reacquiring client and retrying...", i.project.Name)
+		embeddings, _, err = callOnce()
+	}
+	return embeddings, err
 }
 
 func (i *Indexer) setProgressStatus(status models.IndexingStatus) {
@@ -144,27 +252,43 @@ func (i *Indexer) GetProgress() models.IndexingProgress {
 	}
 }
 
-// Run starts the indexing process using a staged pipeline:
+// Run executes the 3-stage decoupled indexing pipeline:
 //   Stage 0: File Scanner (1 goroutine) → fileChan
-//   Stage 1: CPU Worker Pool (NumCPU goroutines) → parse, chunk, embed (blocking), send to dbWriteChan
-//   Stage 2: DB Writer (1 goroutine) → serialized SQLite writes
-//
-// GenerateEmbeddings is called synchronously inside each CPU worker.
-// Backpressure is applied by the EmbeddingClient's bounded internal channels.
+//   Stage 1: CPU Worker Pool (2–4 goroutines) → parse, chunk, deduplicate → embedChan (bounded 12 files)
+//            (files with 0 uncached chunks bypass embedChan and go directly to dbWriteChan)
+//   Stage 2: Wave Collector (1 goroutine) → aggregates chunks across multiple files into one wave,
+//            honors cooperative coordinator pauses, embeds with file-by-file fallback on error → dbWriteChan
+//   Stage 3: DB Writer (1 goroutine) → serialized SQLite writes
 func (i *Indexer) Run(filePreviews []*models.FilePreview) {
+	scanStart := time.Now()
+	var totalChunksEmbedded atomic.Int64
 	i.isInitialScan = true
 	i.setProgressStatus(models.IndexingStatusIndexing)
-	
+
+	if i.WorkloadHooks != nil && i.WorkloadHooks.OnBulkStart != nil {
+		i.WorkloadHooks.OnBulkStart(i.project.ID, i.embeddingModelID)
+	}
+	bulkEnded := false
+	endBulk := func() {
+		if !bulkEnded {
+			bulkEnded = true
+			if i.WorkloadHooks != nil && i.WorkloadHooks.OnBulkEnd != nil {
+				i.WorkloadHooks.OnBulkEnd(i.project.ID)
+			}
+		}
+	}
+	defer endBulk()
+
 	totalCount := int32(len(filePreviews))
 	atomic.StoreInt32(&i.progress.TotalFiles, totalCount)
 	atomic.StoreInt32(&i.progress.ProcessedFiles, 0)
 	i.setProgressCurrentFile("")
 	i.setProgressError("")
 
-	// Synchronize with project model and persist
+	// Synchronize with project model and persist progress counters only (never overwrite config_json)
 	i.project.ExpectedFiles = totalCount
 	i.project.ProcessedFiles = 0
-	if err := i.vectorStore.SaveProjectMetadata(i.project); err != nil {
+	if err := i.vectorStore.UpdateProjectProgress(i.project.ID, totalCount, 0); err != nil {
 		log.Printf("[%s] Warning: failed to persist initial indexing progress: %v", i.project.Name, err)
 	}
 
@@ -173,8 +297,17 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	// Clean up artifacts for files that no longer exist.
 	i.cleanupRemovedFiles(filePreviews)
 
+	// Cap CPU workers to avoid saturating the user's machine during background/auto indexing
+	cpuWorkers := runtime.NumCPU() / 2
+	if cpuWorkers < 1 {
+		cpuWorkers = 1
+	}
+	if cpuWorkers > 4 {
+		cpuWorkers = 4
+	}
+
 	// Stage 0: File Scanner — feeds fileChan with bounded buffer
-	fileChan := make(chan *models.FilePreview, runtime.NumCPU())
+	fileChan := make(chan *models.FilePreview, cpuWorkers*2)
 	go func() {
 		defer close(fileChan)
 		for _, file := range filePreviews {
@@ -186,27 +319,155 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 		}
 	}()
 
-	// Stage 2: DB Writer — single goroutine serializes SQLite writes
-	dbWriteChan := make(chan *embeddingTask, 4)
+	// Stage 3: DB Writer — single goroutine serializes SQLite writes
+	dbWriteChan := make(chan *embeddingTask, 16)
 	var dbWriterWg sync.WaitGroup
 	dbWriterWg.Add(1)
 	go func() {
 		defer dbWriterWg.Done()
 		for task := range dbWriteChan {
 			i.persistTask(task)
-			
-			// Periodically persist progress to DB (every 10 files)
+
+			// Periodically persist progress counters to DB (every 10 files)
 			processed := atomic.LoadInt32(&i.progress.ProcessedFiles)
 			if processed > 0 && processed%10 == 0 {
 				i.project.ProcessedFiles = processed
-				_ = i.vectorStore.SaveProjectMetadata(i.project)
+				_ = i.vectorStore.UpdateProjectProgress(i.project.ID, i.project.ExpectedFiles, processed)
 			}
 		}
 	}()
 
-	// Stage 1: CPU Worker Pool — parse, chunk, embed (blocking), forward to DB writer
+	// Chunk-budget backpressure between CPU parsing and GPU wave embedding:
+	// allows up to ~128 small files to pack into full 128-chunk waves while
+	// capping memory cleanly on monolithic 500-chunk files.
+	const maxBufferedChunks = 256
+	const maxWaveChunks = 128
+	const maxWaveFiles = 64
+	chunkGate := newChunkBudgetGate(maxBufferedChunks)
+	embedChan := make(chan *embeddingTask, 128)
+
+	// Stage 2: Double-Buffered Wave Collectors (2 goroutines) — while Wave A is
+	// executing on the GPU, Wave B is already submitted and being tokenized on CPU,
+	// eliminating zero-GPU valleys between waves.
+	var waveWg sync.WaitGroup
+	const waveWorkers = 2
+	for w := 0; w < waveWorkers; w++ {
+		waveWg.Add(1)
+		go func() {
+			defer waveWg.Done()
+
+			sendToDB := func(t *embeddingTask) {
+				chunkGate.Release(t.budgetCost)
+				t.budgetCost = 0
+				select {
+				case dbWriteChan <- t:
+				case <-i.ctx.Done():
+					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+				}
+			}
+			dropTask := func(t *embeddingTask) {
+				chunkGate.Release(t.budgetCost)
+				t.budgetCost = 0
+				atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+			}
+
+			for {
+				first, ok := <-embedChan
+				if !ok {
+					return
+				}
+				if i.ctx.Err() != nil {
+					dropTask(first)
+					continue
+				}
+
+				wave := []*embeddingTask{first}
+				totalChunks := len(first.rawChunks)
+
+				// Non-blocking drain of additional parsed files already ready in embedChan
+				// up to maxWaveChunks so small files pack into full, low-switch waves.
+				for len(wave) < maxWaveFiles && totalChunks < maxWaveChunks {
+					select {
+					case next, ok := <-embedChan:
+						if !ok {
+							goto dispatchWave
+						}
+						wave = append(wave, next)
+						totalChunks += len(next.rawChunks)
+					default:
+						goto dispatchWave
+					}
+				}
+
+			dispatchWave:
+				// Cooperative pause check (e.g. high-priority Search needs a model swap on a 1-slot GPU)
+				if i.WorkloadHooks != nil && i.WorkloadHooks.WaitIfPaused != nil {
+					if err := i.WorkloadHooks.WaitIfPaused(i.ctx, i.embeddingModelID); err != nil {
+						for _, t := range wave {
+							dropTask(t)
+						}
+						continue
+					}
+				}
+
+				// Combine chunks across all files in this wave
+				combined := make([]string, 0, totalChunks)
+				for _, t := range wave {
+					combined = append(combined, t.rawChunks...)
+				}
+				i.setProgressCurrentFile(wave[len(wave)-1].filePath)
+
+				gpuStart := time.Now()
+				embeddings, err := i.generateEmbeddings(i.ctx, combined)
+				if err == nil && len(embeddings) == len(combined) {
+					totalChunksEmbedded.Add(int64(len(combined)))
+					offset := 0
+					for _, t := range wave {
+						n := len(t.rawChunks)
+						t.embeddings = embeddings[offset : offset+n]
+						offset += n
+						sendToDB(t)
+					}
+					if len(wave) > 1 {
+						log.Printf("[%s] Wave embedded %d files (%d chunks) in %s",
+							i.project.Name, len(wave), len(combined), time.Since(gpuStart).Round(time.Millisecond))
+					}
+					continue
+				}
+
+				// Blast-radius isolation: if a multi-file wave failed, retry file-by-file
+				// so a single malformed file never fails healthy sibling files.
+				if len(wave) == 1 || i.ctx.Err() != nil {
+					log.Printf("[%s] Failed to generate embeddings for %s: %v", i.project.Name, wave[0].filePath, err)
+					for _, t := range wave {
+						dropTask(t)
+					}
+					continue
+				}
+
+				log.Printf("[%s] Wave of %d files failed (%v); retrying file-by-file for isolation", i.project.Name, len(wave), err)
+				for _, t := range wave {
+					if i.ctx.Err() != nil {
+						dropTask(t)
+						continue
+					}
+					fileEmbeds, fileErr := i.generateEmbeddings(i.ctx, t.rawChunks)
+					if fileErr != nil {
+						log.Printf("[%s] Failed to generate embeddings for %s: %v", i.project.Name, t.filePath, fileErr)
+						dropTask(t)
+						continue
+					}
+					totalChunksEmbedded.Add(int64(len(t.rawChunks)))
+					t.embeddings = fileEmbeds
+					sendToDB(t)
+				}
+			}
+		}()
+	}
+
+	// Stage 1: CPU Worker Pool — parse, chunk, deduplicate (bounded by chunkGate)
 	var cpuWg sync.WaitGroup
-	for w := 0; w < runtime.NumCPU(); w++ {
+	for w := 0; w < cpuWorkers; w++ {
 		cpuWg.Add(1)
 		go func() {
 			defer cpuWg.Done()
@@ -216,51 +477,57 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 					continue
 				}
 
-				// CPU: Read + Parse + Chunk
-				cpuStart := time.Now()
-				log.Printf("[%s] Starting CPU stage (Parsing & Chunking): %s", i.project.Name, file.RelativePath)
 				task := i.buildEmbeddingTask(file)
 				if task == nil {
 					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 					continue
 				}
-				cpuDuration := time.Since(cpuStart).Round(time.Millisecond)
 
-				// GPU: Embed (blocking — backpressure is applied by EmbeddingClient)
-				gpuStart := time.Now()
-				log.Printf("[%s] CPU stage finished in %s. Submitting %d chunks to GPU...: %s", i.project.Name, cpuDuration, len(task.rawChunks), file.RelativePath)
-				i.setProgressCurrentFile(task.filePath)
-				embeddings, err := i.embeddingClient.GenerateEmbeddings(i.ctx, task.rawChunks)
+				// 100% deduplicated file (0 new chunks) bypasses embedChan straight to DB Writer
+				if len(task.rawChunks) == 0 {
+					select {
+					case dbWriteChan <- task:
+					case <-i.ctx.Done():
+						atomic.AddInt32(&i.progress.ProcessedFiles, 1)
+					}
+					continue
+				}
+
+				cost, err := chunkGate.Acquire(i.ctx, len(task.rawChunks))
 				if err != nil {
-					log.Printf("[%s] Failed to generate embeddings for %s: %v", i.project.Name, task.filePath, err)
 					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 					continue
 				}
-				task.embeddings = embeddings
-				gpuDuration := time.Since(gpuStart).Round(time.Millisecond)
-				if len(task.rawChunks) > 0 {
-					log.Printf("[%s] GPU embeddings generation finished in %s for %s", i.project.Name, gpuDuration, file.RelativePath)
-				}
-				task.embeddings = embeddings
+				task.budgetCost = cost
 
-				// Forward to DB writer (non-blocking for CPU worker)
 				select {
-				case dbWriteChan <- task:
+				case embedChan <- task:
 				case <-i.ctx.Done():
+					chunkGate.Release(cost)
 					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 				}
 			}
 		}()
 	}
 
-	// Wait for all CPU workers to finish, then close DB writer channel
+	// Wait for CPU workers → close embedChan → wait for Wave Collector → close DB Writer
 	cpuWg.Wait()
+	close(embedChan)
+	waveWg.Wait()
 	close(dbWriteChan)
 	dbWriterWg.Wait()
 
 	i.isInitialScan = false
+	endBulk()
 
-	log.Printf("[%s] Initial scan complete. Processed: %d, Errors: %v", i.project.Name, i.progress.ProcessedFiles, i.getProgressError())
+	scanElapsed := time.Since(scanStart)
+	embeddedChunks := totalChunksEmbedded.Load()
+	chunksPerSec := 0.0
+	if scanElapsed.Seconds() > 0 {
+		chunksPerSec = float64(embeddedChunks) / scanElapsed.Seconds()
+	}
+	log.Printf("[%s] Initial scan complete in %s. Processed: %d files, Embedded: %d chunks (%.1f chunks/s), Errors: %v",
+		i.project.Name, scanElapsed.Round(time.Millisecond), atomic.LoadInt32(&i.progress.ProcessedFiles), embeddedChunks, chunksPerSec, i.getProgressError())
 
 	if i.OnInitialScanComplete != nil {
 		i.OnInitialScanComplete()
@@ -270,9 +537,10 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 		log.Printf("[%s] Starting file watcher for continuous indexing...", i.project.Name)
 		i.startWatcher()
 	} else {
-		// Final state persistence for manual indexing
-		i.project.ProcessedFiles = atomic.LoadInt32(&i.progress.ProcessedFiles)
-		if err := i.vectorStore.SaveProjectMetadata(i.project); err != nil {
+		// Final progress persistence for manual indexing
+		processed := atomic.LoadInt32(&i.progress.ProcessedFiles)
+		i.project.ProcessedFiles = processed
+		if err := i.vectorStore.UpdateProjectProgress(i.project.ID, i.project.ExpectedFiles, processed); err != nil {
 			log.Printf("[%s] Warning: failed to persist final indexing progress: %v", i.project.Name, err)
 		}
 		i.setProgressStatus(models.IndexingStatusCompleted)
@@ -313,15 +581,25 @@ func (i *Indexer) startWatcher() {
 			if !ok { return }
 			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
 				if !utils.ShouldSkipPath(i.project.Config.RootPath, event.Name, i.project.Config.ExcludePatterns, i.project.Config.AutoExcludeHidden) {
-					if i.parser.IsSupported(event.Name) {
-						i.debounceFileUpdate(event.Name)
-					} else if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-						i.watcher.Add(event.Name)
-						// Add recursion if needed...
+					if info, err := os.Stat(event.Name); err == nil {
+						if info.IsDir() {
+							i.watchDirectoryRecursive(event.Name, true)
+						} else if i.semanticChunker.IsSupported(event.Name) {
+							i.debounceFileUpdate(event.Name)
+						}
 					}
 				}
 			} else if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
-				i.handleDeletion(event.Name)
+				// On Windows, atomic saves (write temp -> rename over target) can emit Rename
+				// while the target file still exists on disk. Treat existing files as updates.
+				if info, err := os.Stat(event.Name); err == nil && !info.IsDir() {
+					if !utils.ShouldSkipPath(i.project.Config.RootPath, event.Name, i.project.Config.ExcludePatterns, i.project.Config.AutoExcludeHidden) && i.semanticChunker.IsSupported(event.Name) {
+						i.debounceFileUpdate(event.Name)
+					}
+				} else {
+					i.cancelDebounceTimer(event.Name)
+					i.handleDeletion(event.Name)
+				}
 			}
 		case err, ok := <-i.watcher.Errors:
 			if !ok { return }
@@ -341,8 +619,12 @@ func (i *Indexer) persistTask(task *embeddingTask) {
 	}()
 
 	for idx, emb := range task.embeddings {
-		if idx < len(task.dbChunks) {
-			task.dbChunks[idx].Embedding = emb
+		targetIdx := idx
+		if idx < len(task.embedIndices) {
+			targetIdx = task.embedIndices[idx]
+		}
+		if targetIdx < len(task.dbChunks) {
+			task.dbChunks[targetIdx].Embedding = emb
 		}
 	}
 
@@ -512,7 +794,7 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 		}
 
 	} else {
-		simpleChunks, _ := utils.ChunkFile(file.AbsolutePath, i.project.Config.ChunkSizeMax)
+		simpleChunks, _ := utils.ChunkFile(file.AbsolutePath, FallbackTextChunkChars(i.chunkConfig.MaxChunkSize))
 		dbChunks = make([]*models.Chunk, len(simpleChunks))
 		for idx, chunk := range simpleChunks {
 			dbChunks[idx] = &models.Chunk{
@@ -524,6 +806,7 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 				CharStart:        chunk.CharacterStart,
 				CharEnd:          chunk.CharacterEnd,
 				Language:         "text",
+				TokenCount:       chunker.EstimateTokenCount(chunk.Content),
 				EmbeddingModelID: i.embeddingModelID,
 			}
 		}
@@ -531,9 +814,35 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 
 
 
-	rawChunks := make([]string, len(dbChunks))
+	// Chunk-level embedding deduplication: if the file was previously indexed with
+	// the same embedding model, reuse embeddings for chunks whose content did not change.
+	var reusableEmbeddings map[string][]float32
+	if existingFile != nil {
+		if prevEmbeddings, err := i.vectorStore.GetFileChunkEmbeddings(file.RelativePath, i.embeddingModelID); err == nil && len(prevEmbeddings) > 0 {
+			reusableEmbeddings = prevEmbeddings
+		}
+	}
+
+	passagePrefix := ""
+	if i.project.Config.EmbeddingModelInfo != nil {
+		passagePrefix = i.project.Config.EmbeddingModelInfo.PassagePrefix
+	}
+
+	rawChunks := make([]string, 0, len(dbChunks))
+	embedIndices := make([]int, 0, len(dbChunks))
 	for idx, chunk := range dbChunks {
-		rawChunks[idx] = chunk.Content
+		if reusableEmbeddings != nil {
+			if prevEmb, ok := reusableEmbeddings[chunk.Content]; ok {
+				chunk.Embedding = prevEmb
+				continue
+			}
+		}
+		embedIndices = append(embedIndices, idx)
+		if passagePrefix != "" {
+			rawChunks = append(rawChunks, passagePrefix+chunk.Content)
+		} else {
+			rawChunks = append(rawChunks, chunk.Content)
+		}
 	}
 
 	return &embeddingTask{
@@ -544,6 +853,7 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 		dbUsages:     dbUsages,
 		outlineNodes: outlineNodes,
 		rawChunks:    rawChunks,
+		embedIndices: embedIndices,
 		fileRecord: &models.File{
 			ID:           utils.NormalizeRelativePath(file.RelativePath),
 			Path:         file.RelativePath,
@@ -566,11 +876,50 @@ func (i *Indexer) Stop() {
 	i.cancel()
 }
 
+func (i *Indexer) watchDirectoryRecursive(dirPath string, indexExistingFiles bool) {
+	if i.watcher == nil {
+		return
+	}
+	_ = filepath.WalkDir(dirPath, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if utils.ShouldSkipPath(i.project.Config.RootPath, p, i.project.Config.ExcludePatterns, i.project.Config.AutoExcludeHidden) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			_ = i.watcher.Add(p)
+		} else if indexExistingFiles && i.semanticChunker.IsSupported(p) {
+			i.debounceFileUpdate(p)
+		}
+		return nil
+	})
+}
+
+func (i *Indexer) cancelDebounceTimer(filePath string) {
+	i.debounceMu.Lock()
+	defer i.debounceMu.Unlock()
+	if timer, exists := i.debounceTimers[filePath]; exists {
+		timer.Stop()
+		delete(i.debounceTimers, filePath)
+	}
+}
+
 func (i *Indexer) debounceFileUpdate(filePath string) {
 	i.debounceMu.Lock()
 	defer i.debounceMu.Unlock()
 	if timer, exists := i.debounceTimers[filePath]; exists { timer.Stop() }
-	i.debounceTimers[filePath] = time.AfterFunc(2*time.Second, func() {
+	delay := i.debounceDelay
+	if delay <= 0 {
+		delay = 2 * time.Second
+	}
+	i.debounceTimers[filePath] = time.AfterFunc(delay, func() {
+		if i.ctx.Err() != nil {
+			return
+		}
 		i.updateFileIndex(filePath)
 		i.debounceMu.Lock()
 		delete(i.debounceTimers, filePath)
@@ -617,13 +966,23 @@ func (i *Indexer) updateFileIndex(filePath string) {
 			atomic.AddInt32(&i.progress.TotalFiles, 1)
 		}
 
-		// Synchronous embed + persist (same pattern as Run())
-		embeddings, err := i.embeddingClient.GenerateEmbeddings(i.ctx, task.rawChunks)
-		if err != nil {
-			log.Printf("[%s] Indexer: failed to embed %s: %v", i.project.Name, task.filePath, err)
-			return
+		if len(task.rawChunks) > 0 {
+			if i.WorkloadHooks != nil && i.WorkloadHooks.OnIncrementalStart != nil {
+				i.WorkloadHooks.OnIncrementalStart(i.project.ID, i.embeddingModelID)
+				defer func() {
+					if i.WorkloadHooks.OnIncrementalEnd != nil {
+						i.WorkloadHooks.OnIncrementalEnd(i.project.ID)
+					}
+				}()
+			}
+
+			embeddings, err := i.generateEmbeddings(i.ctx, task.rawChunks)
+			if err != nil {
+				log.Printf("[%s] Indexer: failed to embed %s: %v", i.project.Name, task.filePath, err)
+				return
+			}
+			task.embeddings = embeddings
 		}
-		task.embeddings = embeddings
 		i.persistTask(task)
 	}
 }
@@ -640,13 +999,28 @@ func (i *Indexer) cleanupRemovedFiles(currentFiles []*models.FilePreview) {
 }
 
 func (i *Indexer) emitFileUpdate(filePath string) {
-	if i.eventEmitter != nil {
-		i.eventEmitter("project:fileIndexed", map[string]interface{}{
-			"projectId": i.project.ID,
-			"filePath":  filePath,
-		})
+	if i.eventEmitter == nil {
+		return
 	}
-	// Also emit full status update
+	// During bulk initial scan, throttle UI IPC events to at most ~6/sec so WebView2
+	// doesn't contend for the GPU/main-thread on every single file.
+	if i.isInitialScan {
+		now := time.Now().UnixNano()
+		prev := i.lastStatusEmit.Load()
+		if now-prev < int64(150*time.Millisecond) {
+			return
+		}
+		if !i.lastStatusEmit.CompareAndSwap(prev, now) {
+			return
+		}
+		i.emitStatusUpdate()
+		return
+	}
+
+	i.eventEmitter("project:fileIndexed", map[string]interface{}{
+		"projectId": i.project.ID,
+		"filePath":  filePath,
+	})
 	i.emitStatusUpdate()
 }
 

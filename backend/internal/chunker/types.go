@@ -148,8 +148,8 @@ type SubLanguageAware interface {
 
 // ChunkConfig defines configuration for chunking behavior.
 type ChunkConfig struct {
-	MaxChunkSize      int  // Maximum size in tokens for a single chunk (default: 800)
-	MinChunkSize      int  // Minimum size in tokens for a single chunk (default: 100)
+	MaxChunkSize      int  // Maximum size in tokens for a single chunk (default: 240)
+	MinChunkSize      int  // Minimum size in tokens for a single chunk (default: 60)
 	CollapseThreshold int  // Threshold for collapsing long function bodies (default: 500)
 	MergeSmallChunks  bool // Whether to merge small adjacent chunks (default: true)
 	IncludeComments   bool // Whether to attach leading comments to symbols (default: true)
@@ -158,8 +158,8 @@ type ChunkConfig struct {
 // DefaultChunkConfig returns the default chunking configuration.
 func DefaultChunkConfig() ChunkConfig {
 	return ChunkConfig{
-		MaxChunkSize:      800,
-		MinChunkSize:      100,
+		MaxChunkSize:      240,
+		MinChunkSize:      60,
 		CollapseThreshold: 500,
 		MergeSmallChunks:  true,
 		IncludeComments:   true,

@@ -80,11 +80,11 @@ type ProjectConfig struct {
 	UseGitIgnore bool `json:"useGitIgnore"`
 
 	// ChunkSizeMin is the minimum token count for a chunk (merge smaller ones).
-	// Default: 100 tokens
+	// Default: 60 tokens (auto-scaled to the selected embedding model)
 	ChunkSizeMin int `json:"chunkSizeMin"`
 
 	// ChunkSizeMax is the maximum token count for a chunk (split larger ones).
-	// Default: 800 tokens
+	// Default: 240 tokens (auto-adapted to the selected embedding model's MaxSequenceLength and PassagePrefix)
 	ChunkSizeMax int `json:"chunkSizeMax"`
 
 	// EmbeddingModel specifies which embedding model to use.
@@ -133,6 +133,8 @@ type EmbeddingModelInfo struct {
 	EstimatedTokensPerS  int    `json:"estimatedTokensPerSecond,omitempty"`
 	SupportsQuantization bool   `json:"supportsQuantization,omitempty"`
 	MaxSequenceLength    int    `json:"maxSequenceLength,omitempty"`
+	QueryPrefix          string `json:"queryPrefix,omitempty"`
+	PassagePrefix        string `json:"passagePrefix,omitempty"`
 }
 
 // Clone returns a deep copy of the metadata to avoid sharing pointers.
@@ -338,6 +340,31 @@ type SymbolUsage struct {
 	Column           int    `json:"column"`
 }
 
+// DefaultLockfileExcludePatterns returns dependency lockfile patterns across all
+// supported languages. Lockfiles are auto-generated hash/URL manifests that add
+// heavy indexing overhead and dilute semantic search quality while manifest files
+// (package.json, go.mod, Cargo.toml, etc.) remain indexed.
+func DefaultLockfileExcludePatterns() []string {
+	return []string{
+		"*.lock",              // Yarn, Bun, Rust (Cargo.lock), Python (poetry/Pipfile/uv/pdm), PHP (composer.lock), Dart (pubspec.lock), C++ (conan.lock)
+		"package-lock.json",   // npm (JS/TS/Vue)
+		"npm-shrinkwrap.json", // npm (JS/TS)
+		"pnpm-lock.yaml",      // pnpm (JS/TS)
+		"bun.lockb",           // Bun binary lockfile (JS/TS)
+		"go.sum",              // Go
+		"packages.lock.json",  // C# / .NET NuGet
+		"Package.resolved",    // Swift Package Manager
+		"gradle.lockfile",     // Java / Kotlin Gradle
+		"vcpkg-lock.json",     // C / C++ vcpkg
+	}
+}
+
+// DefaultExcludePatterns returns the default indexing exclusion patterns for new projects.
+func DefaultExcludePatterns() []string {
+	base := []string{"node_modules", ".git", ".cache", "dist", "build"}
+	return append(base, DefaultLockfileExcludePatterns()...)
+}
+
 // NewProject creates a new Project instance with default configuration.
 // Parameters:
 //   - id: unique project identifier
@@ -355,14 +382,14 @@ func NewProject(id, name, description string) *Project {
 		UpdatedAt:   now,
 		Config: ProjectConfig{
 			IncludePaths:       []string{"."},
-			ExcludePatterns:    []string{"node_modules", ".git", ".cache", "dist", "build"},
+			ExcludePatterns:    DefaultExcludePatterns(),
 			FileExtensions:     []string{},
 			RootPath:           "",
 			AutoExcludeHidden:  true,
 			ContinuousIndexing: false,
 			UseGitIgnore:       true,
-			ChunkSizeMin:       100,
-			ChunkSizeMax:       800,
+			ChunkSizeMin:       110,
+			ChunkSizeMax:       240,
 			EmbeddingModel:     "fastembed/bge-small-en-v1.5",
 			EmbeddingBackend:   "fastembed",
 			MaxResponseBytes:   100000,

@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,14 +44,16 @@ type (
 		inputNames       []string
 		outputNames      []string
 		expectTokenTypes bool
-		dimension        int
-		batchSize        int // Current batch size, can be rebalanced by ProjectService
-		modelID          string
-		mu               sync.Mutex
-		lastUsed         time.Time
-		stopChan         chan struct{}
-		wg               sync.WaitGroup
-		closed           atomic.Bool
+		dimension           int
+		batchSize           atomic.Int32 // Max batch cap, updated by EmbeddingCoordinator
+		maxTokensPerBatch   atomic.Int32 // Hardware/state-calibrated token budget per inference call
+		interBatchPauseNano atomic.Int64 // Interruptible yield between background waves
+		modelID             string
+		mu                  sync.Mutex
+		lastUsedNano        atomic.Int64
+		stopChan            chan struct{}
+		wg                  sync.WaitGroup
+		closed              atomic.Bool
 
 		// Global Throughput Stats
 		totalTokenized atomic.Int64
@@ -58,10 +61,13 @@ type (
 		lastEfficiency atomic.Int32 // Efficiency percentage (0-100) of the last GPU batch
 		startTime      time.Time
 
-		// Staged Pipeline Channels (bounded for backpressure)
-		tokenChan     chan tokenizeRequest // Stage 1: raw text → tokenizer
-		collectorChan chan gpuJob          // Stage 2: tokenized chunk → GPU batcher
-		gpuWaitTime   atomic.Int64         // Cumulative nanoseconds GPU spent waiting for work
+		// 2-Lane Staged Pipeline Channels:
+		// High-priority lanes (interactive Search) always pre-empt background lanes (Indexing).
+		highPrioTokenChan chan tokenizeRequest
+		tokenChan         chan tokenizeRequest // Stage 1: raw text → tokenizer
+		highPrioGpuChan   chan gpuJob
+		collectorChan     chan gpuJob          // Stage 2: tokenized chunk → GPU batcher
+		gpuWaitTime       atomic.Int64         // Cumulative nanoseconds GPU spent waiting for work
 	}
 
 	// tokenizeRequest carries a single text through the entire pipeline.
@@ -69,42 +75,45 @@ type (
 	tokenizeRequest struct {
 		text       string
 		resultChan chan embeddingResult
+		flushNow   bool // Interactive single-query fast-path (skip batching sleep timers)
 	}
 )
 
-// computeOptimalBatchSize determines the batch size based on AVAILABLE GPU VRAM.
-func computeOptimalBatchSize() int {
+// computeHardwareBatchProfile returns (maxTokensPerBatch, maxBatchCap) calibrated
+// to the host machine's execution provider and available VRAM.
+// Sizing each inference call by a token budget (batchSize * bucketSeqLen <= maxTokensPerBatch)
+// saturates GPUs on short chunks while guaranteeing long 512-token chunks never spill into
+// Windows Shared GPU Memory.
+func computeHardwareBatchProfile() (int, int) {
 	provider := GetActiveExecutionProvider()
 	if provider == "CPU" {
-		return 4
+		return 512, 8
 	}
 
-	// Important: we query the AVAILABLE VRAM at startup to avoid overlapping with other apps.
 	vramMB := detectAvailableGPUVRAM()
 	if vramMB <= 0 {
-		// Could not detect, use safe fallback
-		log.Printf("GPU VRAM: Detection failed or not implemented, using default batch size 32")
-		return 32
+		log.Printf("GPU VRAM: Detection unavailable, using safe default profile (1024 tokens, max batch 16)")
+		return 1024, 16
 	}
 
 	vramGB := float64(vramMB) / 1024.0
-	// Formula: target = vramGB * 8.0
-	// Then round to the nearest power of 2: 2^round(log2(vramGB * 8.0))
-
-	target := vramGB * 8.0
-	exponent := math.Round(math.Log2(target))
-	batchSize := int(math.Pow(2, exponent))
-
-	// Safety clamp: keep between 8 (min performance) and 128 (stability limit)
-	if batchSize < 8 {
-		batchSize = 8
+	var maxTokens, maxBatch int
+	switch {
+	case vramGB < 2.0:
+		maxTokens, maxBatch = 512, 8
+	case vramGB < 4.5:
+		// 4–6 GB laptop GPUs (e.g. RTX 3060 6GB with desktop overhead)
+		maxTokens, maxBatch = 2048, 32
+	case vramGB < 8.0:
+		// 8–12 GB GPUs
+		maxTokens, maxBatch = 4096, 64
+	default:
+		// 16+ GB GPUs
+		maxTokens, maxBatch = 8192, 64
 	}
-	if batchSize > 128 {
-		batchSize = 128
-	}
 
-	log.Printf("GPU VRAM Available: %.1f GB → Batch scaling factor: 8.0 → Batch size: %d", vramGB, batchSize)
-	return batchSize
+	log.Printf("GPU VRAM Available: %.1f GB → Hardware profile: %d tokens/batch (max batch %d)", vramGB, maxTokens, maxBatch)
+	return maxTokens, maxBatch
 }
 
 // detectAvailableGPUVRAM returns the available dedicated GPU VRAM in megabytes.
@@ -114,19 +123,29 @@ func detectAvailableGPUVRAM() int {
 
 // GetBatchSize returns the current batch size for this client instance.
 func (c *ONNXEmbeddingClient) GetBatchSize() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.batchSize
+	return int(c.batchSize.Load())
 }
 
 // SetBatchSize updates the batch size for this client instance.
 func (c *ONNXEmbeddingClient) SetBatchSize(batchSize int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if batchSize < 1 {
 		batchSize = 1
 	}
-	c.batchSize = batchSize
+	c.batchSize.Store(int32(batchSize))
+}
+
+// ApplyWorkloadConfig dynamically adjusts token budget, batch cap, and background
+// pacing in response to EmbeddingCoordinator FSM transitions.
+func (c *ONNXEmbeddingClient) ApplyWorkloadConfig(cfg WorkloadConfig) {
+	if cfg.MaxTokensPerBatch > 0 {
+		c.maxTokensPerBatch.Store(int32(cfg.MaxTokensPerBatch))
+	}
+	if cfg.MaxBatchSize > 0 {
+		c.batchSize.Store(int32(cfg.MaxBatchSize))
+	}
+	if cfg.InterBatchPause >= 0 {
+		c.interBatchPauseNano.Store(int64(cfg.InterBatchPause))
+	}
 }
 
 // ModelID returns the unique identifier for the model used by this client.
@@ -150,9 +169,8 @@ func NewONNXEmbeddingClient(meta *models.EmbeddingModelInfo) (*ONNXEmbeddingClie
 	}
 	log.Printf("ONNX: Runtime initialized. Provider: %s", GetActiveExecutionProvider())
 
-	// Compute optimal batch size based on ACTUAL available VRAM at the moment of client creation.
-	// This helps adapt to changing GPU load (e.g. after model unloads/leaking memory).
-	batchSize := computeOptimalBatchSize()
+	// Compute hardware-calibrated token budget & batch cap based on ACTUAL available VRAM.
+	maxTokensPerBatch, batchSize := computeHardwareBatchProfile()
 
 	log.Printf("ONNX: Loading tokenizer from %s", meta.LocalPath)
 	tk, err := pretrained.FromFile(meta.TokenizerLocalPath)
@@ -207,28 +225,36 @@ func NewONNXEmbeddingClient(meta *models.EmbeddingModelInfo) (*ONNXEmbeddingClie
 		log.Printf("ONNX: Failed to create session: %v", err)
 		return nil, fmt.Errorf("failed to create ONNX session: %w", err)
 	}
-	log.Printf("ONNX: Session created. Batch Size: %d", batchSize)
+	log.Printf("ONNX: Session created. Profile: %d tokens/batch (max batch %d)", maxTokensPerBatch, batchSize)
+
+	chanBuf := batchSize * 4
+	if chanBuf < 128 {
+		chanBuf = 128
+	}
 
 	client := &ONNXEmbeddingClient{
-		session:          session,
-		tokenizer:        tk,
-		padID:            padID,
-		padTypeID:        padType,
-		padToken:         padToken,
-		padDirection:     padDirection,
-		maxSeqLen:        maxSeq,
-		inputNames:       inputNames,
-		outputNames:      outputNames,
-		expectTokenTypes: hasTokenTypeInput(inputNames),
-		dimension:        meta.Dimension,
-		batchSize:        batchSize,
-		modelID:          meta.ID,
-		stopChan:       make(chan struct{}),
-		lastUsed:       time.Now(),
-		startTime:      time.Now(),
-		tokenChan:      make(chan tokenizeRequest, batchSize*2),
-		collectorChan:  make(chan gpuJob, batchSize*2),
+		session:           session,
+		tokenizer:         tk,
+		padID:             padID,
+		padTypeID:         padType,
+		padToken:          padToken,
+		padDirection:      padDirection,
+		maxSeqLen:         maxSeq,
+		inputNames:        inputNames,
+		outputNames:       outputNames,
+		expectTokenTypes:  hasTokenTypeInput(inputNames),
+		dimension:         meta.Dimension,
+		modelID:           meta.ID,
+		stopChan:          make(chan struct{}),
+		startTime:         time.Now(),
+		highPrioTokenChan: make(chan tokenizeRequest, 16),
+		tokenChan:         make(chan tokenizeRequest, chanBuf),
+		highPrioGpuChan:   make(chan gpuJob, 16),
+		collectorChan:     make(chan gpuJob, chanBuf),
 	}
+	client.batchSize.Store(int32(batchSize))
+	client.maxTokensPerBatch.Store(int32(maxTokensPerBatch))
+	client.lastUsedNano.Store(time.Now().UnixNano())
 
 	// Start exactly 1 tokenizer worker (eliminates CGO data race on shared tokenizer instance)
 	client.wg.Add(1)
@@ -241,38 +267,29 @@ func NewONNXEmbeddingClient(meta *models.EmbeddingModelInfo) (*ONNXEmbeddingClie
 	return client, nil
 }
 
-// tokenizerWorker is the SINGLE tokenization goroutine.
-// It reads from tokenChan, tokenizes in micro-batches (up to 32),
-// and forwards the tokenized chunks to collectorChan for GPU batching.
-// The original resultChan is preserved end-to-end so the caller gets
-// the final embedding without intermediate goroutines.
+// tokenizerWorker is the SINGLE tokenization goroutine (CPU).
+// Runs overlapped with gpuWorker (GPU), with ZERO artificial wait timers:
+// High-priority search requests always pre-empt background indexing requests.
 func (c *ONNXEmbeddingClient) tokenizerWorker() {
 	defer c.wg.Done()
 
 	const maxBatchSize = 32
-	const flushInterval = 10 * time.Millisecond
-
 	batch := make([]tokenizeRequest, 0, maxBatchSize)
-	timer := time.NewTimer(flushInterval)
-	if !timer.Stop() {
-		<-timer.C
-	}
 
-	processBuffer := func() {
+	processBuffer := func(highPriority bool) {
 		if len(batch) == 0 {
 			return
 		}
 
-		// 1. Prepare batch for library
 		sanitizedInputs := make([]tokenizer.EncodeInput, len(batch))
 		rawTexts := make([]string, len(batch))
+		maxInputChars := c.maxSeqLen * 6
 		for i, job := range batch {
-			s := sanitizeTokenizerInput(job.text)
+			s := sanitizeTokenizerInput(job.text, maxInputChars)
 			rawTexts[i] = s
 			sanitizedInputs[i] = tokenizer.NewSingleEncodeInput(tokenizer.NewInputSequence(s))
 		}
 
-		// 2. Call EncodeBatch with recover (safe: single worker, no contention)
 		encodings, err := func() (encs []tokenizer.Encoding, err error) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -282,7 +299,11 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 			return c.tokenizer.EncodeBatch(sanitizedInputs, true)
 		}()
 
-		// 3. Process results: tokenize → forward to collector (GPU stage)
+		targetChan := c.collectorChan
+		if highPriority {
+			targetChan = c.highPrioGpuChan
+		}
+
 		if err != nil {
 			for _, job := range batch {
 				job.resultChan <- embeddingResult{err: fmt.Errorf("tokenization failed: %w", err)}
@@ -298,19 +319,24 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 						encoding = truncated
 					}
 				}
-				if encoding.Len() < c.maxSeqLen {
-					encoding = encoding.Pad(c.maxSeqLen, c.padID, c.padTypeID, c.padToken, c.padDirection)
-				}
 
 				rawIDs := encoding.GetIds()
 				rawMasks := encoding.GetAttentionMask()
 				rawTypes := encoding.GetTypeIds()
 
-				ids := make([]int64, c.maxSeqLen)
-				masks := make([]int64, c.maxSeqLen)
-				types := make([]int64, c.maxSeqLen)
+				seqLen := len(rawIDs)
+				if seqLen == 0 {
+					seqLen = 1
+				}
+				if seqLen > c.maxSeqLen {
+					seqLen = c.maxSeqLen
+				}
 
-				for j := 0; j < c.maxSeqLen; j++ {
+				ids := make([]int64, seqLen)
+				masks := make([]int64, seqLen)
+				types := make([]int64, seqLen)
+
+				for j := 0; j < seqLen; j++ {
 					if j < len(rawIDs) {
 						ids[j] = int64(rawIDs[j])
 					} else {
@@ -327,48 +353,83 @@ func (c *ONNXEmbeddingClient) tokenizerWorker() {
 				c.totalTokenized.Add(1)
 				chunk := &TokenizedChunk{IDs: ids, Masks: masks, Types: types, Text: rawTexts[i]}
 
-				// Forward to GPU collector. This may block if collectorChan is full → backpressure.
 				select {
-				case c.collectorChan <- gpuJob{chunk: chunk, resultChan: batch[i].resultChan}:
+				case targetChan <- gpuJob{chunk: chunk, resultChan: batch[i].resultChan, flushNow: batch[i].flushNow}:
 				case <-c.stopChan:
 					batch[i].resultChan <- embeddingResult{err: fmt.Errorf("client stopping during tokenization")}
 				}
 			}
 		}
 
-		// Clear batch and restart timer
 		batch = batch[:0]
-		timer.Stop()
-		select {
-		case <-timer.C:
-		default:
-		}
-		timer.Reset(flushInterval)
 	}
 
 	for {
+		// 1. Always drain high-priority search requests first (non-blocking)
 		select {
-		case job, ok := <-c.tokenChan:
-			if !ok {
-				processBuffer()
-				return
-			}
-
-			if len(batch) == 0 {
-				timer.Reset(flushInterval)
-			}
+		case job := <-c.highPrioTokenChan:
 			batch = append(batch, job)
-			if len(batch) >= maxBatchSize {
-				processBuffer()
+			processBuffer(true)
+			continue
+		default:
+		}
+
+		// 2. Block waiting for either high-priority or background work
+		select {
+		case job := <-c.highPrioTokenChan:
+			batch = append(batch, job)
+			processBuffer(true)
+		case job := <-c.tokenChan:
+			batch = append(batch, job)
+			// Immediately drain any already-buffered background texts (zero sleep!)
+			preempted := false
+			for len(batch) < maxBatchSize && !preempted {
+				select {
+				case hp := <-c.highPrioTokenChan:
+					processBuffer(false)
+					batch = append(batch, hp)
+					processBuffer(true)
+					preempted = true
+				case more := <-c.tokenChan:
+					batch = append(batch, more)
+				default:
+					preempted = true
+				}
 			}
-
-		case <-timer.C:
-			processBuffer()
-
+			processBuffer(false)
 		case <-c.stopChan:
-			processBuffer()
 			return
 		}
+	}
+}
+
+// GenerateQueryEmbedding embeds a single interactive search query through the
+// dedicated High-Priority lane, pre-empting any queued background indexing work.
+func (c *ONNXEmbeddingClient) GenerateQueryEmbedding(ctx context.Context, text string) ([]float32, error) {
+	if c.closed.Load() {
+		return nil, fmt.Errorf("embedding client is closed or closing")
+	}
+	c.updateActivity()
+
+	resChan := make(chan embeddingResult, 1)
+	select {
+	case c.highPrioTokenChan <- tokenizeRequest{text: text, resultChan: resChan, flushNow: true}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.stopChan:
+		return nil, fmt.Errorf("client stopping")
+	}
+
+	select {
+	case res := <-resChan:
+		if res.err != nil {
+			return nil, res.err
+		}
+		return res.embedding, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.stopChan:
+		return nil, fmt.Errorf("client closed during query embedding")
 	}
 }
 
@@ -388,13 +449,16 @@ func (c *ONNXEmbeddingClient) GenerateEmbeddings(ctx context.Context, texts []st
 	results := make([][]float32, len(texts))
 	pending := make([]chan embeddingResult, len(texts))
 
+	// Interactive single-query fast-path: flush immediately without waiting for batch timers
+	isSingleInteractive := len(texts) == 1 && len(c.tokenChan) == 0 && len(c.collectorChan) == 0
+
 	// Phase 1: Submit all texts to the pipeline (blocking if tokenChan is full → backpressure)
 	for i, text := range texts {
 		resChan := make(chan embeddingResult, 1)
 		pending[i] = resChan
 
 		select {
-		case c.tokenChan <- tokenizeRequest{text: text, resultChan: resChan}:
+		case c.tokenChan <- tokenizeRequest{text: text, resultChan: resChan, flushNow: isSingleInteractive}:
 		case <-ctx.Done():
 			// Cancel remaining: send error to already-pending channels is not needed
 			// because they'll be garbage collected. Just return.
@@ -423,23 +487,24 @@ func (c *ONNXEmbeddingClient) GenerateEmbeddings(ctx context.Context, texts []st
 }
 
 func (c *ONNXEmbeddingClient) updateActivity() {
-	c.lastUsed = time.Now()
+	c.lastUsedNano.Store(time.Now().UnixNano())
 }
 
 // LastActivity returns the time of the last embedding operation.
 func (c *ONNXEmbeddingClient) LastActivity() time.Time {
-	return c.lastUsed
+	return time.Unix(0, c.lastUsedNano.Load())
 }
 
 // PendingWork returns the number of items currently waiting in the pipeline.
 func (c *ONNXEmbeddingClient) PendingWork() int {
-	return len(c.tokenChan) + len(c.collectorChan)
+	return len(c.highPrioTokenChan) + len(c.tokenChan) + len(c.highPrioGpuChan) + len(c.collectorChan)
 }
 
 // gpuJob carries a tokenized chunk through the GPU inference stage.
 type gpuJob struct {
 	chunk      *TokenizedChunk
 	resultChan chan embeddingResult
+	flushNow   bool
 }
 
 type embeddingResult struct {
@@ -451,39 +516,92 @@ func (c *ONNXEmbeddingClient) IsClosed() bool {
 	return c.closed.Load()
 }
 
-// gpuWorker is the single GPU inference goroutine. It acts as a GREEDY BATCHER:
-// pulls tokenized chunks from collectorChan, fills a batch up to batchSize,
-// and runs inference. Results go back to the original caller via resultChan.
+// gpuWorker is the single GPU inference goroutine with strict 2-lane priority:
+// High-priority interactive queries (highPrioGpuChan) ALWAYS pre-empt background
+// indexing batches (collectorChan), including interrupting any inter-batch pacing sleep.
 func (c *ONNXEmbeddingClient) gpuWorker() {
 	defer c.wg.Done()
 
+	runJobs := func(jobs []gpuJob) {
+		chunks := make([]*TokenizedChunk, len(jobs))
+		for i, j := range jobs {
+			chunks[i] = j.chunk
+		}
+		embeddings, err := c.embedTokenizedBatch(chunks)
+		for i, j := range jobs {
+			if err != nil {
+				j.resultChan <- embeddingResult{err: err}
+			} else if i < len(embeddings) {
+				j.resultChan <- embeddingResult{embedding: embeddings[i]}
+			} else {
+				j.resultChan <- embeddingResult{err: fmt.Errorf("missing result for chunk %d", i)}
+			}
+		}
+	}
+
 	for {
-		// 1. Wait for at least one chunk (or shutdown)
+		// 1. Always serve any queued high-priority query first (non-blocking)
+		select {
+		case hpJob := <-c.highPrioGpuChan:
+			runJobs([]gpuJob{hpJob})
+			continue
+		default:
+		}
+
+		// 2. Wait for next high-priority or background job
 		var job gpuJob
 		waitStart := time.Now()
 		select {
+		case hpJob := <-c.highPrioGpuChan:
+			c.gpuWaitTime.Add(int64(time.Since(waitStart)))
+			runJobs([]gpuJob{hpJob})
+			continue
 		case job = <-c.collectorChan:
 			c.gpuWaitTime.Add(int64(time.Since(waitStart)))
 		case <-c.stopChan:
 			return
 		}
 
-		// 2. Greedy pick: take up to batchSize immediately
+		// 3. Background wave collection: drain up to 128 buffered chunks so length-sorted
+		// token-budget batching runs long contiguous blocks of identical shapes (fewer
+		// 128 <-> 256 <-> 512 DirectML shape switches).
 		jobs := []gpuJob{job}
+		maxBatch := c.GetBatchSize()
+		drainCap := maxBatch * 4
+		if drainCap < 64 {
+			drainCap = 64
+		}
+		if drainCap > 128 {
+			drainCap = 128
+		}
+		flushImmediate := job.flushNow
 
-		// Drain the channel up to c.batchSize
-		for len(jobs) < c.batchSize {
+		for len(jobs) < drainCap {
 			select {
+			case hpJob := <-c.highPrioGpuChan:
+				runJobs([]gpuJob{hpJob})
 			case nextJob := <-c.collectorChan:
+				if nextJob.flushNow {
+					flushImmediate = true
+				}
 				jobs = append(jobs, nextJob)
 			case <-c.stopChan:
-				goto process // process what we have, then exit loop on next iteration
+				goto process
 			default:
-				// If not full, wait a tiny bit to see if more chunks arrive.
-				timer := time.NewTimer(50 * time.Millisecond)
+				if flushImmediate || len(jobs) >= maxBatch {
+					goto process
+				}
+				timer := time.NewTimer(8 * time.Millisecond)
 				select {
+				case hpJob := <-c.highPrioGpuChan:
+					timer.Stop()
+					runJobs([]gpuJob{hpJob})
+					goto process
 				case nextJob := <-c.collectorChan:
 					timer.Stop()
+					if nextJob.flushNow {
+						flushImmediate = true
+					}
 					jobs = append(jobs, nextJob)
 				case <-timer.C:
 					goto process
@@ -495,21 +613,20 @@ func (c *ONNXEmbeddingClient) gpuWorker() {
 		}
 
 	process:
-		chunks := make([]*TokenizedChunk, len(jobs))
-		for i, j := range jobs {
-			chunks[i] = j.chunk
-		}
+		runJobs(jobs)
 
-		embeddings, err := c.embedTokenizedBatch(chunks)
-
-		// Map results back to individual channels
-		for i, j := range jobs {
-			if err != nil {
-				j.resultChan <- embeddingResult{err: err}
-			} else if i < len(embeddings) {
-				j.resultChan <- embeddingResult{embedding: embeddings[i]}
-			} else {
-				j.resultChan <- embeddingResult{err: fmt.Errorf("missing result for chunk %d", i)}
+		// 4. Optional inter-batch pacing for background workloads (immediately
+		// interrupted if a High-Priority search arrives!).
+		if pause := time.Duration(c.interBatchPauseNano.Load()); pause > 0 && !flushImmediate {
+			timer := time.NewTimer(pause)
+			select {
+			case hpJob := <-c.highPrioGpuChan:
+				timer.Stop()
+				runJobs([]gpuJob{hpJob})
+			case <-timer.C:
+			case <-c.stopChan:
+				timer.Stop()
+				return
 			}
 		}
 	}
@@ -538,27 +655,84 @@ func (c *ONNXEmbeddingClient) Close() error {
 	return nil
 }
 
-// embedTokenizedBatch processes pre-tokenized chunks with fixed batch shape.
+// planTokenBudgetBatches sorts chunk indices by token length and groups them into
+// sub-batches where each sub-batch satisfies:
+//   len(subBatch) <= maxBatchCap AND len(subBatch) * bucket(maxLen) <= maxTokensPerBatch
+// (always placing at least 1 chunk per sub-batch).
+func planTokenBudgetBatches(lengths []int, maxTokensPerBatch, maxBatchCap, maxSeqLen int) [][]int {
+	n := len(lengths)
+	if n == 0 {
+		return nil
+	}
+	if maxBatchCap < 1 {
+		maxBatchCap = 1
+	}
+	if maxTokensPerBatch < 32 {
+		maxTokensPerBatch = 512
+	}
+
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool {
+		return lengths[order[a]] < lengths[order[b]]
+	})
+
+	var batches [][]int
+	for i := 0; i < n; {
+		end := i + 1
+		for end < n && (end-i) < maxBatchCap {
+			// Since order is sorted ascending, lengths[order[end]] is the max length so far.
+			bucket := roundUpSeqBucket(lengths[order[end]], maxSeqLen)
+			if (end-i+1)*bucket > maxTokensPerBatch {
+				break
+			}
+			end++
+		}
+		batches = append(batches, order[i:end])
+		i = end
+	}
+	return batches
+}
+
+// embedTokenizedBatch processes pre-tokenized chunks using length-sorted
+// token-budget batching, preserving the original caller result order.
 func (c *ONNXEmbeddingClient) embedTokenizedBatch(chunks []*TokenizedChunk) ([][]float32, error) {
 	actualCount := len(chunks)
 	if actualCount == 0 {
 		return [][]float32{}, nil
 	}
+	if actualCount == 1 {
+		return c.runInference(chunks)
+	}
 
-	// Split into sub-batches if needed (internal loop to avoid Go channel overhead)
-	// We want to ensure that each call to runInference respects the fixed batch size (c.batchSize)
-	var allResults [][]float32
-	for i := 0; i < actualCount; i += c.batchSize {
-		end := i + c.batchSize
-		if end > actualCount {
-			end = actualCount
+	lengths := make([]int, actualCount)
+	for i, ch := range chunks {
+		lengths[i] = len(ch.IDs)
+	}
+
+	maxBatchCap := c.GetBatchSize()
+	maxTokens := int(c.maxTokensPerBatch.Load())
+	if maxTokens <= 0 {
+		maxTokens = 2048
+	}
+
+	planned := planTokenBudgetBatches(lengths, maxTokens, maxBatchCap, c.maxSeqLen)
+
+	allResults := make([][]float32, actualCount)
+	for _, idxs := range planned {
+		subBatch := make([]*TokenizedChunk, len(idxs))
+		for k, origIdx := range idxs {
+			subBatch[k] = chunks[origIdx]
 		}
-
-		sub, err := c.runInference(chunks[i:end])
+		sub, err := c.runInference(subBatch)
 		if err != nil {
 			return nil, err
 		}
-		allResults = append(allResults, sub...)
+		for k, vec := range sub {
+			allResults[idxs[k]] = vec
+		}
 	}
 	return allResults, nil
 }
@@ -607,40 +781,56 @@ func (c *ONNXEmbeddingClient) runInference(chunks []*TokenizedChunk) ([][]float3
 		return [][]float32{}, nil
 	}
 
-	efficiency := (actualCount * 100) / c.batchSize
+	configuredBatch := c.GetBatchSize()
+	efficiency := (actualCount * 100) / configuredBatch
 	c.lastEfficiency.Store(int32(efficiency))
 	c.totalEmbedded.Add(int64(actualCount))
 
 	gpuStart := time.Now()
 
-	// Assemble pre-tokenized chunks into batch arrays with FIXED padding
-	// Dual-Mode Batching: 
-	// Se abbiamo pochi chunk (es. ricerca), usiamo un batch piccolo fisso (4) per risparmiare VRAM.
-	// Altrimenti usiamo il batch size ottimale calcolato.
-	batchSize := c.batchSize
-	if actualCount <= 4 && batchSize > 4 {
-		batchSize = 4
+	// Power-of-2 Batch & Sequence Bucketing:
+	// On DirectML, non-power-of-2 batch sizes (e.g. 5, 6, 7, 9, 11) trigger D3D12 shader
+	// recompilations and miss tiled GEMM kernels (2x-5x slower than 4/8/16/32!).
+	// Keeping single queries at batch=1 while snapping multi-chunk batches to {4,8,16,32,64}
+	// and sequences to {32,64,128,256,512} limits total GPU graph shapes to a handful of
+	// hot cached pipelines with zero recompilation stalls.
+	batchSize := roundUpBatchBucket(actualCount, configuredBatch)
+	maxLen := 1
+	for _, chunk := range chunks {
+		if len(chunk.IDs) > maxLen {
+			maxLen = len(chunk.IDs)
+		}
 	}
-	totalLen := int64(batchSize) * int64(c.maxSeqLen)
+	batchSeqLen := roundUpSeqBucket(maxLen, c.maxSeqLen)
+
+	totalLen := int64(batchSize) * int64(batchSeqLen)
 	allIds := make([]int64, totalLen)
 	allMasks := make([]int64, totalLen)
 	allTypes := make([]int64, totalLen)
 
 	// Pre-fill with padID
-	for j := range allIds {
-		allIds[j] = int64(c.padID)
+	if c.padID != 0 {
+		for j := range allIds {
+			allIds[j] = int64(c.padID)
+		}
 	}
 
 	for i, chunk := range chunks {
-		if i >= batchSize { break }
-		base := i * c.maxSeqLen
-		copy(allIds[base:base+c.maxSeqLen], chunk.IDs)
-		copy(allMasks[base:base+c.maxSeqLen], chunk.Masks)
-		copy(allTypes[base:base+c.maxSeqLen], chunk.Types)
+		base := i * batchSeqLen
+		n := len(chunk.IDs)
+		if n > batchSeqLen {
+			n = batchSeqLen
+		}
+		copy(allIds[base:base+n], chunk.IDs[:n])
+		if len(chunk.Masks) >= n {
+			copy(allMasks[base:base+n], chunk.Masks[:n])
+		}
+		if c.expectTokenTypes && len(chunk.Types) >= n {
+			copy(allTypes[base:base+n], chunk.Types[:n])
+		}
 	}
 
-	// Build Tensors with FIXED batch shape for VRAM stability
-	shape := onnx.NewShape(int64(batchSize), int64(c.maxSeqLen))
+	shape := onnx.NewShape(int64(batchSize), int64(batchSeqLen))
 	idTensor, err := onnx.NewTensor(shape, allIds)
 	if err != nil {
 		return nil, err
@@ -691,8 +881,8 @@ func (c *ONNXEmbeddingClient) runInference(chunks []*TokenizedChunk) ([][]float3
 	}
 
 	if actualCount > 1 || time.Since(gpuStart) > 200*time.Millisecond {
-		log.Printf("GPU Inference: %dms | real:%d/%d (%d%% eff) | Queue:{Tok:%d, GPU:%d}", 
-			time.Since(gpuStart).Milliseconds(), actualCount, c.batchSize, efficiency, len(c.tokenChan), len(c.collectorChan))
+		log.Printf("GPU Inference: %dms | shape:[%d x %d] (cap:%d, %d%% eff) | Queue:{Tok:%d, GPU:%d}",
+			time.Since(gpuStart).Milliseconds(), batchSize, batchSeqLen, configuredBatch, efficiency, len(c.tokenChan), len(c.collectorChan))
 	}
 
 	// Post-process batch
@@ -719,8 +909,8 @@ func (c *ONNXEmbeddingClient) runInference(chunks []*TokenizedChunk) ([][]float3
 		hidden := int(outShape[2])
 		for i := 0; i < actualCount; i++ {
 			rowMask := make([]int, seqLen)
-			base := i * c.maxSeqLen
-			for j := 0; j < seqLen && j < c.maxSeqLen; j++ {
+			base := i * batchSeqLen
+			for j := 0; j < seqLen && j < batchSeqLen; j++ {
 				rowMask[j] = int(allMasks[base+j])
 			}
 
@@ -737,6 +927,46 @@ func (c *ONNXEmbeddingClient) runInference(chunks []*TokenizedChunk) ([][]float3
 	}
 
 	return results[:actualCount], nil
+}
+
+func roundUpBatchBucket(actualCount, maxBatch int) int {
+	if actualCount <= 1 {
+		return 1
+	}
+	for _, b := range []int{4, 8, 16, 32, 64} {
+		if actualCount <= b {
+			if maxBatch > 0 && b > maxBatch {
+				return maxBatch
+			}
+			return b
+		}
+	}
+	if maxBatch > 0 && actualCount > maxBatch {
+		return maxBatch
+	}
+	return actualCount
+}
+
+func roundUpSeqBucket(seqLen, maxSeqLen int) int {
+	if maxSeqLen <= 0 {
+		maxSeqLen = 512
+	}
+	if seqLen >= maxSeqLen {
+		return maxSeqLen
+	}
+	// Strictly power-of-2 buckets: non-power-of-2 buckets like 384 measured ~166ms
+	// on DirectML (virtually identical to 512 at ~169ms) while adding shape-switch overhead.
+	// Extended up to 8192 so custom long-context models (1024/2048/8192) step smoothly
+	// instead of jumping straight from 512 to maxSeqLen.
+	for _, b := range []int{32, 64, 128, 256, 512, 1024, 2048, 4096, 8192} {
+		if seqLen <= b {
+			if b > maxSeqLen {
+				return maxSeqLen
+			}
+			return b
+		}
+	}
+	return maxSeqLen
 }
 
 func postProcessSingleEmbedding(data []float32, seqLen, hidden int, attMask []int) ([]float32, error) {
@@ -773,8 +1003,14 @@ func newONNXSessionWithBestProvider(modelPath string, inputNames, outputNames []
 	// Impostiamo il livello di ottimizzazione massimo per massimizzare la fusione dei nodi e ridurre i buffer intermedi.
 	options.SetGraphOptimizationLevel(onnx.GraphOptimizationLevelEnableAll)
 
-	// Enable Memory Pattern to pre-allocate and reuse buffers efficiently
-	options.SetMemPattern(true)
+	// Disable MemPattern on DirectML: benchmarked faster on RTX 3060 (78ms vs 83ms on 8x256,
+	// 147ms vs 158ms on 4x512) and eliminates multi-shape pattern recalculation spikes (700-828ms)
+	// when alternating between 256, 384, and 512 buckets during reindex.
+	if GetActiveExecutionProvider() == "DirectML" {
+		options.SetMemPattern(false)
+	} else {
+		options.SetMemPattern(true)
+	}
 
 	// Use Sequential execution to minimize concurrent activation buffers
 	options.SetExecutionMode(onnx.ExecutionModeSequential)
@@ -782,13 +1018,20 @@ func newONNXSessionWithBestProvider(modelPath string, inputNames, outputNames []
 	// Enable DirectML to use device allocator for initializers to reduce host->device copies
 	options.AddSessionConfigEntry("session.use_device_allocator_for_initializers", "1")
 
+	// Disable ONNX Runtime thread-pool spin-waiting so idle sessions consume 0% CPU.
+	options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0")
+	options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0")
+
 	// Detect if we are using a GPU provider
 	isGPU := GetActiveExecutionProvider() != "CPU"
 
-	// Limit internal thread pool
+	// Limit internal thread pool so CPU-only PCs stay responsive
 	numThreads := runtime.NumCPU() / 2
 	if numThreads < 1 {
 		numThreads = 1
+	}
+	if numThreads > 4 {
+		numThreads = 4
 	}
 	if isGPU {
 		// For GPU, minimal threads reduce the DirectML workspace/arenas
@@ -803,7 +1046,7 @@ func newONNXSessionWithBestProvider(modelPath string, inputNames, outputNames []
 	if GetActiveExecutionProvider() == "CoreML" {
 		options.AppendExecutionProviderCoreMLV2(nil)
 	} else if GetActiveExecutionProvider() == "DirectML" {
-		options.AppendExecutionProviderDirectML(0)
+		options.AppendExecutionProviderDirectML(DetectBestDirectMLDeviceID())
 	} else if GetActiveExecutionProvider() == "CUDA" {
 		cudaOpts, err := onnx.NewCUDAProviderOptions()
 		if err == nil {
@@ -812,14 +1055,12 @@ func newONNXSessionWithBestProvider(modelPath string, inputNames, outputNames []
 		}
 	}
 
-	log.Printf("GPU Cache: VRAM total usage before session: %d MB", GetProcessVRAMUsage())
-
 	session, err := onnx.NewDynamicAdvancedSession(modelPath, inputNames, outputNames, options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create ONNX session: %w", err)
 	}
 
-	log.Printf("GPU Cache: ONNX session created (VRAM total: %d MB) for %s", GetProcessVRAMUsage(), modelPath)
+	log.Printf("GPU Cache: ONNX session created (%s) for %s", GetActiveExecutionProvider(), modelPath)
 	return session, nil
 }
 
@@ -838,26 +1079,53 @@ func detectBestExecutionProvider() {
 		}
 	}
 
-	if runtime.GOOS == "windows" {
-		if err := options.AppendExecutionProviderDirectML(0); err == nil {
-			log.Printf("DEBUG: DirectML execution provider detected")
-			activeExecutionProvider = "DirectML"
-			return
+	// Prefer CUDA over DirectML when CUDA provider library is actually present
+	// (avoids noisy C++ stderr errors on DirectML-only installs).
+	if hasCUDAProviderLibrary() {
+		cudaOpts, err := onnx.NewCUDAProviderOptions()
+		if err == nil {
+			defer cudaOpts.Destroy()
+			if err := options.AppendExecutionProviderCUDA(cudaOpts); err == nil {
+				log.Printf("DEBUG: CUDA execution provider detected")
+				activeExecutionProvider = "CUDA"
+				return
+			}
 		}
 	}
 
-	cudaOpts, err := onnx.NewCUDAProviderOptions()
-	if err == nil {
-		defer cudaOpts.Destroy()
-		if err := options.AppendExecutionProviderCUDA(cudaOpts); err == nil {
-			log.Printf("DEBUG: CUDA execution provider detected")
-			activeExecutionProvider = "CUDA"
+	if runtime.GOOS == "windows" {
+		devID := DetectBestDirectMLDeviceID()
+		if err := options.AppendExecutionProviderDirectML(devID); err == nil {
+			log.Printf("DEBUG: DirectML execution provider detected (device %d)", devID)
+			activeExecutionProvider = "DirectML"
 			return
 		}
 	}
 
 	activeExecutionProvider = "CPU"
 	log.Printf("DEBUG: CPU execution provider detected")
+}
+
+func hasCUDAProviderLibrary() bool {
+	libPath := strings.TrimSpace(activeSharedLibraryPath)
+	if libPath == "" {
+		libPath = strings.TrimSpace(onnxSharedLibraryPath)
+	}
+	if libPath == "" {
+		return true // Let ORT search system paths
+	}
+	dir := libPath
+	if idx := strings.LastIndexAny(libPath, `/\`); idx >= 0 {
+		dir = libPath[:idx]
+	}
+	providerName := "libonnxruntime_providers_cuda.so"
+	if runtime.GOOS == "windows" {
+		providerName = "onnxruntime_providers_cuda.dll"
+	} else if runtime.GOOS == "darwin" {
+		return false
+	}
+	_, err := os.Stat(dir + string(os.PathSeparator) + providerName)
+	return err == nil
 }
 
 func ensureONNXRuntimeInitialized() error {
@@ -954,7 +1222,19 @@ func truncateString(s string, maxLen int) string {
 	return s[:maxLen] + "..."
 }
 
-func sanitizeTokenizerInput(s string) string {
+func sanitizeTokenizerInput(s string, maxChars int) string {
+	// Pre-truncate very large chunks before BPE tokenization (pure Go tokenizer).
+	// A 512-token sequence is ~2000-2500 chars; capping at maxSeqLen*6 (e.g. 3072 chars)
+	// avoids wasting seconds tokenizing 10KB+ chunks whose tail is discarded anyway.
+	if maxChars > 0 && len(s) > maxChars {
+		// Walk back to a valid UTF-8 rune boundary
+		cut := maxChars
+		for cut > 0 && (s[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		s = s[:cut]
+	}
+
 	// sugarme/tokenizer has a bug in offset mapping when strings have trailing newlines
 	// or CRLF sequences that get normalized to LF (or vice versa) in a way that breaks
 	// the internal range calculation.
@@ -962,10 +1242,10 @@ func sanitizeTokenizerInput(s string) string {
 		s = strings.ReplaceAll(s, "\r\n", "\n")
 		s = strings.ReplaceAll(s, "\r", "\n")
 	}
-	
+
 	s = strings.TrimSpace(s)
-	
-	// Adding a trailing space is a common workaround for tokenizers that crash 
+
+	// Adding a trailing space is a common workaround for tokenizers that crash
 	// when the last token ends exactly at the string boundary with certain normalizers.
 	if s != "" && !strings.HasSuffix(s, " ") {
 		return s + " "

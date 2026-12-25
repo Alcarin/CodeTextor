@@ -1,6 +1,7 @@
 package main
 
 import (
+	"CodeTextor/backend/pkg/utils"
 	"embed"
 
 	"github.com/wailsapp/wails/v2"
@@ -12,6 +13,9 @@ import (
 var assets embed.FS
 
 func main() {
+	_, closeDevLog := utils.InitDevFileLogger()
+	defer closeDevLog()
+
 	// Create an instance of the app structure
 	app := NewApp()
 

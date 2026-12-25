@@ -75,6 +75,9 @@ const saveCustomModel = async (form: CustomModelFormData) => {
       license: form.license.trim(),
       downloadStatus: 'pending',
       codeFocus: form.codeFocus,
+      maxSequenceLength: form.maxSequenceLength || 512,
+      queryPrefix: form.queryPrefix || '',
+      passagePrefix: form.passagePrefix || '',
     } as EmbeddingModelInfo;
 
     await backend.saveEmbeddingModel(payload);

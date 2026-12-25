@@ -17,6 +17,9 @@ export interface CustomModelFormData {
   sourceUri: string;
   license: string;
   codeFocus: string;
+  maxSequenceLength: number;
+  queryPrefix: string;
+  passagePrefix: string;
 }
 
 defineProps<{
@@ -43,6 +46,9 @@ const form = reactive<CustomModelFormData>({
   sourceUri: '',
   license: '',
   codeFocus: 'general',
+  maxSequenceLength: 512,
+  queryPrefix: '',
+  passagePrefix: '',
 });
 
 const selectClass =
@@ -124,6 +130,21 @@ const selectClass =
       </UiFormField>
       <UiFormField label="License">
         <UiInput v-model="form.license" placeholder="Apache-2.0" />
+      </UiFormField>
+      <UiFormField label="Max sequence length">
+        <input
+          v-model.number="form.maxSequenceLength"
+          type="number"
+          min="64"
+          step="64"
+          class="h-9 w-full rounded-sm border border-border-default bg-surface-input px-3 text-sm text-text-primary focus:border-accent focus:outline-none"
+        />
+      </UiFormField>
+      <UiFormField label="Query prefix">
+        <UiInput v-model="form.queryPrefix" placeholder="e.g. query: " />
+      </UiFormField>
+      <UiFormField label="Passage prefix">
+        <UiInput v-model="form.passagePrefix" placeholder="e.g. passage: " />
       </UiFormField>
       <div class="flex items-end pb-2">
         <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-text-secondary">

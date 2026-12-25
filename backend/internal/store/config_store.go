@@ -130,6 +130,7 @@ func (s *ConfigStore) ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error
 			requires_conversion, preferred_filename, code_focus,
 			estimated_tokens_per_second, supports_quantization,
 			tokenizer_uri, tokenizer_local_path, max_sequence_length,
+			query_prefix, passage_prefix,
 			created_at, updated_at
 		FROM embedding_models
 		ORDER BY display_name COLLATE NOCASE
@@ -142,6 +143,7 @@ func (s *ConfigStore) ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error
 	var modelsList []*models.EmbeddingModelInfo
 	for rows.Next() {
 		var multilingualInt, requiresConvInt, supportsQuantInt int
+		var queryPrefix, passagePrefix sql.NullString
 		meta := &models.EmbeddingModelInfo{}
 		if err := rows.Scan(
 			&meta.ID,
@@ -168,6 +170,8 @@ func (s *ConfigStore) ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error
 			&meta.TokenizerURI,
 			&meta.TokenizerLocalPath,
 			&meta.MaxSequenceLength,
+			&queryPrefix,
+			&passagePrefix,
 			&meta.CreatedAt,
 			&meta.UpdatedAt,
 		); err != nil {
@@ -176,6 +180,12 @@ func (s *ConfigStore) ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error
 		meta.IsMultilingual = multilingualInt == 1
 		meta.RequiresConversion = requiresConvInt == 1
 		meta.SupportsQuantization = supportsQuantInt == 1
+		if queryPrefix.Valid {
+			meta.QueryPrefix = queryPrefix.String
+		}
+		if passagePrefix.Valid {
+			meta.PassagePrefix = passagePrefix.String
+		}
 		modelsList = append(modelsList, meta)
 	}
 
@@ -195,11 +205,13 @@ func (s *ConfigStore) GetEmbeddingModel(id string) (*models.EmbeddingModelInfo, 
 			requires_conversion, preferred_filename, code_focus,
 			estimated_tokens_per_second, supports_quantization,
 			tokenizer_uri, tokenizer_local_path, max_sequence_length,
+			query_prefix, passage_prefix,
 			created_at, updated_at
 		FROM embedding_models WHERE id = ?
 	`, id)
 
 	var multilingualInt, requiresConvInt, supportsQuantInt int
+	var queryPrefix, passagePrefix sql.NullString
 	meta := &models.EmbeddingModelInfo{}
 	if err := row.Scan(
 		&meta.ID,
@@ -226,6 +238,8 @@ func (s *ConfigStore) GetEmbeddingModel(id string) (*models.EmbeddingModelInfo, 
 		&meta.TokenizerURI,
 		&meta.TokenizerLocalPath,
 		&meta.MaxSequenceLength,
+		&queryPrefix,
+		&passagePrefix,
 		&meta.CreatedAt,
 		&meta.UpdatedAt,
 	); err != nil {
@@ -237,6 +251,12 @@ func (s *ConfigStore) GetEmbeddingModel(id string) (*models.EmbeddingModelInfo, 
 	meta.IsMultilingual = multilingualInt == 1
 	meta.RequiresConversion = requiresConvInt == 1
 	meta.SupportsQuantization = supportsQuantInt == 1
+	if queryPrefix.Valid {
+		meta.QueryPrefix = queryPrefix.String
+	}
+	if passagePrefix.Valid {
+		meta.PassagePrefix = passagePrefix.String
+	}
 	return meta, nil
 }
 
@@ -268,9 +288,10 @@ func (s *ConfigStore) UpsertEmbeddingModel(meta *models.EmbeddingModelInfo) erro
 			requires_conversion, preferred_filename, code_focus,
 			estimated_tokens_per_second, supports_quantization,
 			tokenizer_uri, tokenizer_local_path, max_sequence_length,
+			query_prefix, passage_prefix,
 			created_at, updated_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			display_name = excluded.display_name,
 			backend = excluded.backend,
@@ -295,6 +316,8 @@ func (s *ConfigStore) UpsertEmbeddingModel(meta *models.EmbeddingModelInfo) erro
 			tokenizer_uri = excluded.tokenizer_uri,
 			tokenizer_local_path = excluded.tokenizer_local_path,
 			max_sequence_length = excluded.max_sequence_length,
+			query_prefix = excluded.query_prefix,
+			passage_prefix = excluded.passage_prefix,
 			updated_at = excluded.updated_at
 	`, meta.ID,
 		meta.DisplayName,
@@ -320,6 +343,8 @@ func (s *ConfigStore) UpsertEmbeddingModel(meta *models.EmbeddingModelInfo) erro
 		meta.TokenizerURI,
 		meta.TokenizerLocalPath,
 		meta.MaxSequenceLength,
+		meta.QueryPrefix,
+		meta.PassagePrefix,
 		meta.CreatedAt,
 		meta.UpdatedAt,
 	)
@@ -351,6 +376,12 @@ func ensureEmbeddingModelColumns(db *sql.DB) error {
 		return err
 	}
 	if err := addColumn("backend", "TEXT DEFAULT 'onnx'"); err != nil {
+		return err
+	}
+	if err := addColumn("query_prefix", "TEXT DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := addColumn("passage_prefix", "TEXT DEFAULT ''"); err != nil {
 		return err
 	}
 	return nil

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { FolderOpen, Settings2 } from '@lucide/vue';
+import { FolderOpen, RefreshCw, Settings2 } from '@lucide/vue';
 import { ref } from 'vue';
 import IndexedFilesTable from '../components/indexing/IndexedFilesTable.vue';
 import IndexingProgressCard from '../components/indexing/IndexingProgressCard.vue';
 import ProjectFormModal from '../components/ProjectFormModal.vue';
-import { UiButton, UiCard, UiEmptyState } from '../components/ui';
+import { UiButton, UiCard, UiConfirmDialog, UiEmptyState } from '../components/ui';
 import { useIndexingView } from '../composables/useIndexingView';
 import { useNavigation } from '../composables/useNavigation';
 
@@ -21,6 +21,7 @@ const {
   sortKey,
   sortOrder,
   isIndexing,
+  isReindexing,
   progressPercentage,
   hasCurrentProject,
   includePathsCount,
@@ -29,14 +30,21 @@ const {
   displayedFiles,
   toggleSort,
   toggleContinuousIndexing,
+  reindexProject,
   refreshAfterSettingsSave,
 } = useIndexingView();
 
 const isProjectFormOpen = ref(false);
+const isReindexConfirmOpen = ref(false);
 
 const handleProjectSave = async () => {
   await refreshAfterSettingsSave();
   isProjectFormOpen.value = false;
+};
+
+const handleConfirmReindex = async () => {
+  isReindexConfirmOpen.value = false;
+  await reindexProject();
 };
 </script>
 
@@ -84,10 +92,20 @@ const handleProjectSave = async () => {
             </div>
           </div>
 
-          <div class="summary-actions">
+          <div class="summary-actions flex items-center gap-2">
             <UiButton variant="secondary" size="sm" @click="isProjectFormOpen = true">
               <Settings2 class="h-3.5 w-3.5" aria-hidden="true" />
               <span>Edit Configuration</span>
+            </UiButton>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="isIndexing || isReindexing"
+              :loading="isReindexing"
+              @click="isReindexConfirmOpen = true"
+            >
+              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reindex</span>
             </UiButton>
           </div>
         </div>
@@ -103,6 +121,17 @@ const handleProjectSave = async () => {
         :sort-key="sortKey"
         :sort-order="sortOrder"
         @sort="toggleSort"
+      />
+
+      <UiConfirmDialog
+        :open="isReindexConfirmOpen"
+        title="Reindex Project?"
+        description="This will clear all existing chunks, embeddings, and symbols for this project and rebuild the index from scratch."
+        confirm-label="Reindex Project"
+        cancel-label="Cancel"
+        variant="danger"
+        @confirm="handleConfirmReindex"
+        @cancel="isReindexConfirmOpen = false"
       />
     </template>
 

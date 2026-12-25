@@ -99,6 +99,8 @@ export namespace models {
 	    estimatedTokensPerSecond?: number;
 	    supportsQuantization?: boolean;
 	    maxSequenceLength?: number;
+	    queryPrefix?: string;
+	    passagePrefix?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new EmbeddingModelInfo(source);
@@ -132,6 +134,8 @@ export namespace models {
 	        this.estimatedTokensPerSecond = source["estimatedTokensPerSecond"];
 	        this.supportsQuantization = source["supportsQuantization"];
 	        this.maxSequenceLength = source["maxSequenceLength"];
+	        this.queryPrefix = source["queryPrefix"];
+	        this.passagePrefix = source["passagePrefix"];
 	    }
 	}
 	export class FilePreview {

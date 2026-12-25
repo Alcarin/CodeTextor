@@ -9,25 +9,51 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"CodeTextor/backend/pkg/utils"
 )
 
+var (
+	cachedTotalVRAMOnce sync.Once
+	cachedTotalVRAMMB   int
+
+	nvidiaSMICheckOnce sync.Once
+	hasNvidiaSMI       bool
+)
+
+func checkNvidiaSMI() bool {
+	nvidiaSMICheckOnce.Do(func() {
+		_, err := exec.LookPath("nvidia-smi")
+		hasNvidiaSMI = err == nil
+	})
+	return hasNvidiaSMI
+}
+
 // DetectGPUVRAM returns the dedicated GPU VRAM in MB on Windows.
-// It uses dxdiag or nvidia-smi to query GPU information.
+// Prefers native DXGI enumeration (<1ms, zero subprocesses, works on NVIDIA/AMD/Intel)
+// and caches the result for the lifetime of the process.
 func DetectGPUVRAM() int {
-	// Try nvidia-smi first (most accurate for NVIDIA GPUs)
-	if vram := detectVRAMNvidiaSMI(); vram > 0 {
-		return vram
-	}
+	cachedTotalVRAMOnce.Do(func() {
+		if info, ok := DetectBestDirectMLAdapter(); ok && info.DedicatedVRAMMB > 0 {
+			cachedTotalVRAMMB = info.DedicatedVRAMMB
+			return
+		}
 
-	// Fallback to PowerShell WMI query
-	if vram := detectVRAMWMI(); vram > 0 {
-		return vram
-	}
+		if checkNvidiaSMI() {
+			if vram := detectVRAMNvidiaSMI(); vram > 0 {
+				cachedTotalVRAMMB = vram
+				return
+			}
+		}
 
-	return 0
+		// Last-resort fallback to PowerShell WMI query (executed at most once per process)
+		if vram := detectVRAMWMI(); vram > 0 {
+			cachedTotalVRAMMB = vram
+		}
+	})
+	return cachedTotalVRAMMB
 }
 
 // DetectAvailableGPUVRAM returns the available GPU VRAM in MB on Windows.
@@ -112,6 +138,9 @@ func detectVRAMWMI() int {
 
 // GetProcessVRAMUsage returns the VRAM used by the current process, or the total GPU usage as fallback.
 func GetProcessVRAMUsage() int {
+	if !checkNvidiaSMI() {
+		return 0
+	}
 	pid := os.Getpid()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -143,6 +172,9 @@ func GetProcessVRAMUsage() int {
 
 // GetTotalVRAMUsage returns the total occupied VRAM on the first GPU.
 func GetTotalVRAMUsage() int {
+	if !checkNvidiaSMI() {
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
