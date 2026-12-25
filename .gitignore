@@ -8,3 +8,5 @@ TODO.md
 .agents
 .tmp
 ti.exe
+/CodeTextor.exe
+*.syso
