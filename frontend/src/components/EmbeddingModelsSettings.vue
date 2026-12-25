@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Plus, X } from '@lucide/vue';
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import { EMBEDDING_DOWNLOAD_PROGRESS_EVENT } from '../constants/events';
 import type { EmbeddingModelInfo } from '../types';
@@ -114,7 +114,7 @@ const downloadModel = async (modelId: string) => {
 };
 
 onMounted(async () => {
-  downloadEventOff = EventsOn(
+  downloadEventOff = onBackendEvent(
     EMBEDDING_DOWNLOAD_PROGRESS_EVENT,
     (payload: EmbeddingDownloadProgressPayload) => {
       if (!payload?.modelId) return;

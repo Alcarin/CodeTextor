@@ -43,7 +43,6 @@ describe('StatsView.vue', () => {
       databaseSize: 1234567,
       isIndexing: false,
       indexingProgress: 0,
-      convertValues: (a: any) => a
     });
 
     const wrapper = mountComponent();
@@ -61,7 +60,6 @@ describe('StatsView.vue', () => {
       databaseSize: 1234567,
       isIndexing: false,
       indexingProgress: 0,
-      convertValues: (a: any) => a
     });
 
     const wrapper = mountComponent();

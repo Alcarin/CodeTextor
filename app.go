@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // App struct
@@ -26,23 +26,27 @@ func NewApp() *App {
 	return &App{}
 }
 
-// startup is called when the app starts. The context is saved
-// so we can call the runtime methods
-func (a *App) startup(ctx context.Context) {
+// ServiceStartup is called by Wails v3 when the application starts.
+// Source: https://v3.wails.io/migration/v2-to-v3/
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.ctx = ctx
 
+	emit := func(event string, data interface{}) {
+		if wailsApp := application.Get(); wailsApp != nil {
+			wailsApp.Event.Emit(event, data)
+		}
+	}
+
 	// Initialize project service
-	projectService, err := services.NewProjectService(ctx)
+	projectService, err := services.NewProjectService(ctx, emit)
 	if err != nil {
-		log.Fatalf("Failed to initialize project service: %v", err)
+		return fmt.Errorf("failed to initialize project service: %w", err)
 	}
 	a.projectService = projectService
 
-	mcpManager, err := mcp.NewManager(projectService, func(event string, data interface{}) {
-		runtime.EventsEmit(ctx, event, data)
-	})
+	mcpManager, err := mcp.NewManager(projectService, emit)
 	if err != nil {
-		log.Fatalf("Failed to initialize MCP manager: %v", err)
+		return fmt.Errorf("failed to initialize MCP manager: %w", err)
 	}
 	a.mcpManager = mcpManager
 
@@ -52,10 +56,12 @@ func (a *App) startup(ctx context.Context) {
 			log.Printf("Failed to auto-start MCP server: %v", err)
 		}
 	}
+	return nil
 }
 
-// shutdown is called when the app is closing
-func (a *App) shutdown(ctx context.Context) {
+// ServiceShutdown is called by Wails v3 when the application is closing.
+// Note: ServiceShutdown takes no arguments in Wails v3.
+func (a *App) ServiceShutdown() error {
 	if a.projectService != nil {
 		if err := a.projectService.Close(); err != nil {
 			log.Printf("Error closing project service: %v", err)
@@ -66,6 +72,7 @@ func (a *App) shutdown(ctx context.Context) {
 			log.Printf("Error closing MCP manager: %v", err)
 		}
 	}
+	return nil
 }
 
 // GetAppVersion returns the current application version.
@@ -186,10 +193,18 @@ func (a *App) GetIndexingProgress(projectID string) (models.IndexingProgress, er
 
 // SelectDirectory opens a dialog to select a directory.
 func (a *App) SelectDirectory(prompt string, startPath string) (string, error) {
-	selectedDir, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:            prompt,
-		DefaultDirectory: startPath,
-	})
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return "", fmt.Errorf("application runtime is not initialized")
+	}
+	dialog := wailsApp.Dialog.OpenFile().
+		SetTitle(prompt).
+		CanChooseDirectories(true).
+		CanChooseFiles(false)
+	if startPath != "" {
+		dialog.SetDirectory(startPath)
+	}
+	selectedDir, err := dialog.PromptForSingleSelection()
 	if err != nil {
 		return "", err
 	}
@@ -198,28 +213,28 @@ func (a *App) SelectDirectory(prompt string, startPath string) (string, error) {
 
 // SelectFile opens a dialog to select a single file.
 func (a *App) SelectFile(prompt string, startPath string, pattern string) (string, error) {
-	options := runtime.OpenDialogOptions{
-		Title: prompt,
+	wailsApp := application.Get()
+	if wailsApp == nil {
+		return "", fmt.Errorf("application runtime is not initialized")
 	}
+	dialog := wailsApp.Dialog.OpenFile().
+		SetTitle(prompt).
+		CanChooseFiles(true).
+		CanChooseDirectories(false)
 
 	if startPath != "" {
 		if info, err := os.Stat(startPath); err == nil && info.IsDir() {
-			options.DefaultDirectory = startPath
+			dialog.SetDirectory(startPath)
 		} else {
-			options.DefaultDirectory = filepath.Dir(startPath)
+			dialog.SetDirectory(filepath.Dir(startPath))
 		}
 	}
 
 	if pattern != "" {
-		options.Filters = []runtime.FileFilter{
-			{
-				DisplayName: "Allowed files",
-				Pattern:     pattern,
-			},
-		}
+		dialog.AddFilter("Allowed files", pattern)
 	}
 
-	selectedFile, err := runtime.OpenFileDialog(a.ctx, options)
+	selectedFile, err := dialog.PromptForSingleSelection()
 	if err != nil {
 		return "", err
 	}

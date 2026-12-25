@@ -4,7 +4,7 @@
   Author: CodeTextor project
 */
 
-import type { models } from '../api/backend'
+import type { IndexingProgressDTO, models } from '../api/backend'
 
 // Re-export backend generated types, but relax strict class requirements for configs
 export type ProjectConfig = Omit<models.ProjectConfig, 'convertValues'> & {
@@ -15,7 +15,7 @@ export type Project = Omit<models.Project, 'config' | 'convertValues'> & {
   convertValues?: (...args: any[]) => any
 }
 export type ProjectStats = models.ProjectStats
-export type IndexingProgress = models.IndexingProgress
+export type IndexingProgress = IndexingProgressDTO
 export type EmbeddingModelInfo = models.EmbeddingModelInfo
 export type EmbeddingCapabilities = models.EmbeddingCapabilities
 export type IndexedFile = models.IndexedFile

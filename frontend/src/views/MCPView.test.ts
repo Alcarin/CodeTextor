@@ -18,8 +18,10 @@ vi.mock('../api/backend', () => ({
     getAppVersion: vi.fn()
   }
 }));
-vi.mock('../../wailsjs/runtime/runtime', () => ({
-  EventsOn: vi.fn().mockReturnValue(() => {})
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn().mockReturnValue(() => {}),
+  },
 }));
 
 describe('MCPView.vue', () => {

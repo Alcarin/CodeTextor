@@ -2,8 +2,8 @@
 import { Wrench } from '@lucide/vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { toast } from 'vue-sonner';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
-import { backend, models } from '../api/backend';
+import { onBackendEvent } from '../api/events';
+import { backend, type MCPServerConfigDTO } from '../api/backend';
 import McpClientSnippets from '../components/mcp/McpClientSnippets.vue';
 import { UiAlert, UiBadge, UiCard, UiEmptyState, UiSpinner, UiSwitch } from '../components/ui';
 import { useCurrentProject } from '../composables/useCurrentProject';
@@ -43,7 +43,7 @@ const currentProjectLabel = computed(() =>
     : 'No project selected'
 );
 
-const normalizeConfig = (cfg: models.MCPServerConfig): MCPServerConfig => ({
+const normalizeConfig = (cfg: MCPServerConfigDTO): MCPServerConfig => ({
   host: cfg.host,
   port: cfg.port,
   protocol: cfg.protocol === 'stdio' ? 'stdio' : 'http',
@@ -115,10 +115,10 @@ const formatUptime = (seconds: number): string => {
 onMounted(async () => {
   await loadConfig();
   await Promise.all([updateStatus(), loadTools()]);
-  statusUnsubscribe = EventsOn('mcp:status', (payload: MCPServerStatus) => {
+  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
     status.value = { ...status.value, ...payload, lastError: payload.lastError };
   });
-  toolsUnsubscribe = EventsOn('mcp:tools', (payload: MCPTool[]) => {
+  toolsUnsubscribe = onBackendEvent('mcp:tools', (payload: MCPTool[]) => {
     tools.value = payload ?? [];
   });
 });

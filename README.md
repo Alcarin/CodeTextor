@@ -70,7 +70,7 @@ docs/            → Developer documentation & API references
 
 - [Go ≥ 1.23](https://go.dev/)
 - [Node.js ≥ 20](https://nodejs.org/)
-- [Wails ≥ 2](https://wails.io/)
+- [Wails ≥ 3](https://v3.wails.io/) (`wails3` CLI)
 - A compiler toolchain for your OS (gcc / clang)
 - **ONNX Runtime 1.24.4**: The application handles the installation of required libraries for your platform automatically.
   - **Windows**: Supports DirectML (GPU DirectX 12).
@@ -82,7 +82,7 @@ docs/            → Developer documentation & API references
 ```bash
 git clone https://github.com/<your-org>/codetextor.git
 cd codetextor
-wails build
+wails3 build
 ````
 
 ### Run
@@ -94,7 +94,7 @@ wails build
 or in dev mode:
 
 ```bash
-wails dev
+wails3 dev
 ```
 
 CodeTextor will launch both the local web UI and the MCP server.

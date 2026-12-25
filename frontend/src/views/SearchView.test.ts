@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { ref, computed } from 'vue';
 import SearchView from './SearchView.vue';
-import { backend, models } from '../api/backend';
+import { backend } from '../api/backend';
 import { useCurrentProject } from '../composables/useCurrentProject';
 
 vi.mock('../composables/useCurrentProject');
@@ -47,9 +47,11 @@ describe('SearchView.vue', () => {
   });
 
   it('calls semanticSearch on search button click', async () => {
-    const semanticSearchSpy = backendMock.search.mockResolvedValue(
-      models.SearchResponse.createFrom({ chunks: [], totalResults: 0, queryTime: 0 })
-    );
+    const semanticSearchSpy = backendMock.search.mockResolvedValue({
+      chunks: [],
+      totalResults: 0,
+      queryTime: 0,
+    });
 
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');
@@ -64,7 +66,7 @@ describe('SearchView.vue', () => {
       { id: 'c1', projectId: 'p1', symbolName: 'Chunk 1', content: 'content 1', filePath: 'file1.ts', embedding: [], lineStart: 1, lineEnd: 10, charStart: 0, charEnd: 100, createdAt: 0, updatedAt: 0, similarity: 0.9, symbolKind: 'function' },
       { id: 'c2', projectId: 'p1', symbolName: 'Chunk 2', content: 'content 2', filePath: 'file2.ts', embedding: [], lineStart: 5, lineEnd: 15, charStart: 50, charEnd: 150, createdAt: 0, updatedAt: 0, similarity: 0.8, symbolKind: 'class' },
     ];
-    backendMock.search.mockResolvedValue(models.SearchResponse.createFrom({ chunks, totalResults: 2, queryTime: 123 }));
+    backendMock.search.mockResolvedValue({ chunks, totalResults: 2, queryTime: 123 });
 
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');

@@ -3,10 +3,9 @@ package main
 import (
 	"CodeTextor/backend/pkg/utils"
 	"embed"
+	"log"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
@@ -16,26 +15,33 @@ func main() {
 	_, closeDevLog := utils.InitDevFileLogger()
 	defer closeDevLog()
 
-	// Create an instance of the app structure
-	app := NewApp()
+	appService := NewApp()
 
-	// Create application with options
-	err := wails.Run(&options.App{
-		Title:  "CodeTextor",
-		Width:  1040,
-		Height: 768,
-		AssetServer: &assetserver.Options{
-			Assets: assets,
+	// Wails v3 application lifecycle: application.New -> Window -> Run
+	// Source: https://v3.wails.io/migration/v2-to-v3/
+	app := application.New(application.Options{
+		Name:        "CodeTextor",
+		Description: "CodeTextor - Semantic Code Indexing and MCP Server",
+		Services: []application.Service{
+			application.NewService(appService),
 		},
-		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
-		OnStartup:        app.startup,
-		OnShutdown:       app.shutdown,
-		Bind: []interface{}{
-			app,
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
 
-	if err != nil {
-		println("Error:", err.Error())
+	app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "CodeTextor",
+		Width:            1040,
+		Height:           768,
+		BackgroundColour: application.NewRGB(27, 38, 54),
+		URL:              "/",
+	})
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
 	}
 }

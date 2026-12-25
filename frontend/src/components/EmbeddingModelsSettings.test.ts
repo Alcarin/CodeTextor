@@ -13,8 +13,10 @@ vi.mock('../api/backend', () => ({
   backend: backendMock,
 }));
 
-vi.mock('../../wailsjs/runtime/runtime', () => ({
-  EventsOn: vi.fn(() => () => {}),
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn(() => () => {}),
+  },
 }));
 
 const sampleModels: EmbeddingModelInfo[] = [

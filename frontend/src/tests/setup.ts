@@ -81,20 +81,24 @@ if (typeof window !== 'undefined') {
   };
 }
 
-// Global mock for wailsjs/runtime/runtime to prevent imports from crashing
-vi.mock('../../wailsjs/runtime/runtime', () => ({
-  EventsOn: vi.fn().mockReturnValue(() => {}),
-  EventsOnMultiple: vi.fn().mockReturnValue(() => {}),
-  EventsOnce: vi.fn().mockReturnValue(() => {}),
-  EventsOff: vi.fn(),
-  EventsEmit: vi.fn(),
-  LogDebug: vi.fn(),
-  LogInfo: vi.fn(),
-  LogWarning: vi.fn(),
-  LogError: vi.fn(),
-  WindowReload: vi.fn(),
-  WindowCenter: vi.fn(),
-  WindowSetTitle: vi.fn(),
-  WindowSetSize: vi.fn(),
-  WindowGetSize: vi.fn().mockResolvedValue({ w: 1024, h: 768 }),
+// Global mock for @wailsio/runtime to prevent imports from crashing in jsdom
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn().mockReturnValue(() => {}),
+    OnMultiple: vi.fn().mockReturnValue(() => {}),
+    Once: vi.fn().mockReturnValue(() => {}),
+    Off: vi.fn(),
+    Emit: vi.fn(),
+  },
+  Call: {
+    ByID: vi.fn(),
+    ByName: vi.fn(),
+  },
+  Window: {
+    Reload: vi.fn(),
+    Centre: vi.fn(),
+    SetTitle: vi.fn(),
+    SetSize: vi.fn(),
+    Size: vi.fn().mockResolvedValue({ width: 1024, height: 768 }),
+  },
 }));

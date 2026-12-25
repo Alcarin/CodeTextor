@@ -550,7 +550,7 @@ LLMs working on CodeTextor must:
 
 ### 🔹 Isolated Data Directory
 
-To prevent conflicts between a production/stable instance and a development instance (e.g., when running `wails dev` alongside a compiled version), CodeTextor supports an isolated data directory mechanism.
+To prevent conflicts between a production/stable instance and a development instance (e.g., when running `wails3 dev` alongside a compiled version), CodeTextor supports an isolated data directory mechanism.
 
 **Priority of data directory resolution:**
 
@@ -561,7 +561,7 @@ To prevent conflicts between a production/stable instance and a development inst
 **Recommended Comparative Testing Workflow:**
 
 1. **Stable Instance**: Run normally on the default MCP port (3030). Ensure "Continuous Indexing" is disabled for the project being tested.
-2. **Dev Instance**: Run `wails dev`. It will use the isolated `./.tmp` folder.
+2. **Dev Instance**: Run `wails3 dev`. It will use the isolated `./.tmp` folder.
 3. **Configuration**: In the Dev UI, create a new project for the same codebase and change the MCP port to `3031` in the settings to avoid binding conflicts.
 
 ---

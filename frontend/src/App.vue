@@ -2,7 +2,7 @@
 import { useIntervalFn } from '@vueuse/core';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Toaster } from 'vue-sonner';
-import { EventsOn } from '../wailsjs/runtime/runtime';
+import { onBackendEvent } from './api/events';
 import { backend } from './api/backend';
 import AppFooter from './components/layout/AppFooter.vue';
 import AppHeader from './components/layout/AppHeader.vue';
@@ -84,7 +84,7 @@ onMounted(async () => {
   updateFooterStats();
   startStatsPolling();
 
-  statusUnsubscribe = EventsOn('mcp:status', (payload: MCPServerStatus) => {
+  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
     mcpStatus.value = payload;
   });
 });

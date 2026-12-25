@@ -3,7 +3,7 @@ import { FolderPlus, Plus } from '@lucide/vue';
 import { useStorage } from '@vueuse/core';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { toast } from 'vue-sonner';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import DeleteConfirmModal from '../components/DeleteConfirmModal.vue';
 import ProjectCard from '../components/ProjectCard.vue';
@@ -111,7 +111,7 @@ const goToIndexing = async (project: Project) => {
 
 onMounted(() => {
   loadProjects();
-  unsubscribeStatus = EventsOn('project:status', (payload: any) => {
+  unsubscribeStatus = onBackendEvent('project:status', (payload: any) => {
     if (!payload?.projectId) return;
     const p = projects.value.find((prj) => prj.id === payload.projectId);
     if (!p) return;

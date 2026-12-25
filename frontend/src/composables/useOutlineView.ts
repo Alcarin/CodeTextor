@@ -1,6 +1,6 @@
 import { useIntervalFn } from '@vueuse/core';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import { FILE_INDEXED_EVENT } from '../constants/events';
 import type { FileTreeNode, OutlineNode } from '../types';
@@ -174,7 +174,7 @@ export function useOutlineView() {
       checkForOutlineUpdates();
     }
     startPolling();
-    unsubscribeFileIndexed = EventsOn(FILE_INDEXED_EVENT, (payload: any) => {
+    unsubscribeFileIndexed = onBackendEvent(FILE_INDEXED_EVENT, (payload: any) => {
       if (!currentProject.value || payload?.projectId !== currentProject.value.id) return;
       if (typeof payload?.filePath !== 'string') return;
       refreshOutlineForFile(

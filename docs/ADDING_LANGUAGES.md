@@ -24,7 +24,7 @@ Tree-sitter grammars are written in C and must be compiled into the Go binary.
     - **Windows**: `powershell -File vendor_updates/sync_vendors.ps1`
     - **Linux/macOS**: `bash vendor_updates/sync_vendors.sh`
 
-4.  **Rebuild**: Run `wails dev` or `wails build`. This step is **mandatory** because C dependencies cannot be loaded dynamically at runtime.
+4.  **Rebuild**: Run `wails3 dev` or `wails3 build`. This step is **mandatory** because C dependencies cannot be loaded dynamically at runtime.
 
 ---
 

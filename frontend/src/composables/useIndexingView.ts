@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import type { IndexedFile, IndexingProgress, ProjectStats } from '../types';
 import { useCurrentProject } from './useCurrentProject';
@@ -167,7 +167,7 @@ export function useIndexingView() {
   };
 
   onMounted(async () => {
-    progressEventOff = EventsOn('project:status', (payload: any) => {
+    progressEventOff = onBackendEvent('project:status', (payload: any) => {
       if (!payload?.projectId || !currentProject.value) return;
       if (payload.projectId !== currentProject.value.id) return;
 

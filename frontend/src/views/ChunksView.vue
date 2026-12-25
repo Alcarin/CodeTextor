@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Blocks } from '@lucide/vue';
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import ChunkContentViewer from '../components/ChunkContentViewer.vue';
 import FileTreeNode from '../components/FileTreeNode.vue';
@@ -89,7 +89,7 @@ watch(
 );
 
 onMounted(() => {
-  unsubscribeFileIndexed = EventsOn(FILE_INDEXED_EVENT, (payload: any) => {
+  unsubscribeFileIndexed = onBackendEvent(FILE_INDEXED_EVENT, (payload: any) => {
     if (!currentProject.value || payload?.projectId !== currentProject.value.id) return;
     if (typeof payload?.filePath === 'string') refreshChunksForFile(payload.filePath);
   });

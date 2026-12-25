@@ -51,12 +51,13 @@ vi.mock('../components/ProjectFormModal.vue', () => ({
   }
 }));
 
-vi.mock('../../wailsjs/runtime/runtime', () => ({
-  EventsOn: vi.fn().mockReturnValue(() => {}),
-  EventsOnMultiple: vi.fn().mockReturnValue(() => {}),
-  EventsOnce: vi.fn().mockReturnValue(() => {}),
-  EventsOff: vi.fn(),
-  EventsOffAll: vi.fn()
+vi.mock('@wailsio/runtime', () => ({
+  Events: {
+    On: vi.fn().mockReturnValue(() => {}),
+    OnMultiple: vi.fn().mockReturnValue(() => {}),
+    Once: vi.fn().mockReturnValue(() => {}),
+    Off: vi.fn(),
+  },
 }));
 
 describe('IndexingView.vue', () => {

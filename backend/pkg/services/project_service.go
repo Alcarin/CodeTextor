@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 const selectedProjectKey = "selected_project"
@@ -161,7 +160,8 @@ type UpdateProjectRequest struct {
 }
 
 // NewProjectService initializes the service.
-func NewProjectService(ctx context.Context) (*ProjectService, error) {
+// An optional eventEmitter callback can be provided to forward backend events to the UI runtime.
+func NewProjectService(ctx context.Context, emitters ...func(string, interface{})) (*ProjectService, error) {
 	indexesDir, err := utils.GetIndexesDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve indexes directory: %w", err)
@@ -173,10 +173,8 @@ func NewProjectService(ctx context.Context) (*ProjectService, error) {
 	}
 
 	var eventEmitter func(string, interface{})
-	if ctx != nil {
-		eventEmitter = func(event string, data interface{}) {
-			runtime.EventsEmit(ctx, event, data)
-		}
+	if len(emitters) > 0 && emitters[0] != nil {
+		eventEmitter = emitters[0]
 	}
 
 	service := &ProjectService{

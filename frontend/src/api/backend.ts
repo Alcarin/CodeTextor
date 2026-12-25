@@ -5,39 +5,38 @@
  * Notes: Provides type-safe access to Go backend methods
  */
 
-import * as App from '../../wailsjs/go/main/App'
-import { models, services } from '../../wailsjs/go/models'
-import type { ONNXRuntimeSettings, ONNXRuntimeTestResult } from '../types'
+import * as App from '../../bindings/CodeTextor/app'
+import * as models from '../../bindings/CodeTextor/backend/pkg/models/models'
+import type * as services from '../../bindings/CodeTextor/backend/pkg/services/models'
+import type {
+  Chunk,
+  ONNXRuntimeSettings,
+  ONNXRuntimeTestResult,
+  OutlineNode,
+  SearchResponse,
+} from '../types'
 
-type ProjectConfigInput = Omit<models.ProjectConfig, 'convertValues'> & {
-  convertValues?: () => void
+type ProjectConfigInput = models.ProjectConfig
+
+type MCPConfigInput = Omit<models.MCPServerConfig, 'protocol'> & {
+  protocol: models.MCPServerProtocol | 'http' | 'stdio' | string
 }
 
-type MCPConfigInput = models.MCPServerConfig | {
-  host: string
-  port: number
-  protocol: string
-  autoStart: boolean
-  maxConnections: number
+export type MCPServerConfigDTO = Omit<models.MCPServerConfig, 'protocol'> & {
+  protocol: models.MCPServerProtocol | 'http' | 'stdio'
 }
 
-const toBackendConfig = (config: ProjectConfigInput): models.ProjectConfig => {
-  if (config instanceof models.ProjectConfig) {
-    return config
-  }
-  const converted = models.ProjectConfig.createFrom(config)
-  if (!converted.convertValues) {
-    converted.convertValues = () => {}
-  }
-  return converted
+export type IndexingProgressDTO = Omit<models.IndexingProgress, 'status'> & {
+  status: models.IndexingStatus | 'idle' | 'indexing' | 'completed' | 'error'
 }
 
-const toMCPConfig = (config: MCPConfigInput): models.MCPServerConfig => {
-  if (config instanceof models.MCPServerConfig) {
-    return config
-  }
-  return models.MCPServerConfig.createFrom(config)
-}
+const toBackendConfig = (config: ProjectConfigInput): models.ProjectConfig => config
+
+const toMCPConfig = (config: MCPConfigInput): models.MCPServerConfig =>
+  config as models.MCPServerConfig
+
+const compactList = <T>(items: (T | null)[] | null | undefined): T[] =>
+  (items ?? []).filter((item): item is T => item !== null)
 
 /**
  * Helper to wrap backend calls with retry logic for initialization errors.
@@ -76,7 +75,7 @@ export const backend = {
     rootPath: string,
     config?: Partial<models.ProjectConfig>
   ): Promise<models.Project> {
-    const request = services.CreateProjectRequest.createFrom({
+    const request: services.CreateProjectRequest = {
       name,
       description,
       slug,
@@ -87,8 +86,8 @@ export const backend = {
       excludePatterns: config?.excludePatterns || [],
       autoExcludeHidden: config?.autoExcludeHidden ?? true,
       useGitIgnore: config?.useGitIgnore ?? true
-    })
-    return safeCall(() => App.CreateProject(request))
+    }
+    return safeCall(() => App.CreateProject(request) as Promise<models.Project>)
   },
 
   /**
@@ -97,7 +96,7 @@ export const backend = {
    * @returns Promise resolving to the project or null if not found
    */
   async getProject(projectId: string): Promise<models.Project> {
-    return safeCall(() => App.GetProject(projectId))
+    return safeCall(() => App.GetProject(projectId) as Promise<models.Project>)
   },
 
   /**
@@ -105,7 +104,7 @@ export const backend = {
    * @returns Promise resolving to array of projects
    */
   async listProjects(): Promise<models.Project[]> {
-    return safeCall(() => App.ListProjects())
+    return safeCall(async () => compactList(await App.ListProjects()))
   },
 
   /**
@@ -120,7 +119,7 @@ export const backend = {
     name: string,
     description: string
   ): Promise<models.Project> {
-    return App.UpdateProject(projectId, name, description)
+    return App.UpdateProject(projectId, name, description) as Promise<models.Project>
   },
 
   /**
@@ -133,7 +132,7 @@ export const backend = {
     projectId: string,
     config: ProjectConfigInput
   ): Promise<models.Project> {
-    return App.UpdateProjectConfig(projectId, toBackendConfig(config))
+    return App.UpdateProjectConfig(projectId, toBackendConfig(config)) as Promise<models.Project>
   },
 
   /**
@@ -202,21 +201,21 @@ export const backend = {
     projectId: string,
     config: ProjectConfigInput
   ): Promise<models.FilePreview[]> {
-    return App.GetFilePreviews(projectId, toBackendConfig(config))
+    return compactList(await App.GetFilePreviews(projectId, toBackendConfig(config)))
   },
 
   /**
    * Retrieves a list of all file extensions supported by the system's parsers.
    */
   async getSupportedExtensions(): Promise<string[]> {
-    return App.GetSupportedExtensions()
+    return (await App.GetSupportedExtensions()) ?? []
   },
 
   /**
    * Retrieves detailed metadata for all indexed files in a project.
    */
   async getIndexedFiles(projectId: string): Promise<models.IndexedFile[]> {
-    return App.GetIndexedFiles(projectId)
+    return compactList(await App.GetIndexedFiles(projectId))
   },
 
   /**
@@ -226,8 +225,8 @@ export const backend = {
     projectId: string,
     path: string,
     depth: number = 2
-  ): Promise<models.OutlineNode[]> {
-    return App.GetFileOutline(projectId, path, depth)
+  ): Promise<OutlineNode[]> {
+    return compactList(await App.GetFileOutline(projectId, path, depth)) as unknown as OutlineNode[]
   },
 
   /**
@@ -235,7 +234,7 @@ export const backend = {
    * Returns a map of relative file paths to Unix timestamps.
    */
   async getOutlineTimestamps(projectId: string): Promise<Record<string, number>> {
-    return App.GetOutlineTimestamps(projectId)
+    return ((await App.GetOutlineTimestamps(projectId)) ?? {}) as Record<string, number>
   },
 
   /**
@@ -244,8 +243,8 @@ export const backend = {
    * @param filePath - File path relative to project root
    * @returns Promise resolving to an array of chunks
    */
-  async getFileChunks(projectId: string, filePath: string): Promise<models.Chunk[]> {
-    return App.GetFileChunks(projectId, filePath)
+  async getFileChunks(projectId: string, filePath: string): Promise<Chunk[]> {
+    return compactList(await App.GetFileChunks(projectId, filePath)) as unknown as Chunk[]
   },
 
   /**
@@ -262,10 +261,10 @@ export const backend = {
    * Reads glob patterns from the project's .gitignore (if present).
    */
   async getGitignorePatterns(projectId: string): Promise<string[]> {
-    return App.GetGitignorePatterns(projectId)
+    return (await App.GetGitignorePatterns(projectId)) ?? []
   },
   async getEmbeddingCapabilities(): Promise<models.EmbeddingCapabilities> {
-    return safeCall(() => App.GetEmbeddingCapabilities())
+    return safeCall(() => App.GetEmbeddingCapabilities() as Promise<models.EmbeddingCapabilities>)
   },
   async getONNXRuntimeSettings(): Promise<ONNXRuntimeSettings> {
     return safeCall(() => App.GetONNXRuntimeSettings()) as unknown as ONNXRuntimeSettings
@@ -280,17 +279,17 @@ export const backend = {
     return (App as any).DownloadONNXRuntime()
   },
   async listEmbeddingModels(): Promise<models.EmbeddingModelInfo[]> {
-    return safeCall(() => App.ListEmbeddingModels())
+    return safeCall(async () => compactList(await App.ListEmbeddingModels()))
   },
   async saveEmbeddingModel(model: models.EmbeddingModelInfo): Promise<models.EmbeddingModelInfo> {
-    return App.SaveEmbeddingModel(model)
+    return App.SaveEmbeddingModel(model) as Promise<models.EmbeddingModelInfo>
   },
   async downloadEmbeddingModel(modelId: string): Promise<models.EmbeddingModelInfo> {
-    return App.DownloadEmbeddingModel(modelId)
+    return App.DownloadEmbeddingModel(modelId) as Promise<models.EmbeddingModelInfo>
   },
 
-  async search(projectId: string, query: string, k: number): Promise<models.SearchResponse> {
-    return App.Search(projectId, query, k)
+  async search(projectId: string, query: string, k: number): Promise<SearchResponse> {
+    return (await App.Search(projectId, query, k)) as unknown as SearchResponse
   },
 
   /**
@@ -353,8 +352,8 @@ export const backend = {
    * @param projectId - Project identifier
    * @returns Promise resolving to the indexing progress
    */
-  async getIndexingProgress(projectId: string): Promise<models.IndexingProgress> {
-    return App.GetIndexingProgress(projectId)
+  async getIndexingProgress(projectId: string): Promise<IndexingProgressDTO> {
+    return App.GetIndexingProgress(projectId) as Promise<IndexingProgressDTO>
   },
 
   /**
@@ -363,7 +362,7 @@ export const backend = {
    * @returns Promise resolving to project statistics
    */
   async getProjectStats(projectId: string): Promise<models.ProjectStats> {
-    return App.GetProjectStats(projectId)
+    return App.GetProjectStats(projectId) as Promise<models.ProjectStats>
   },
 
   /**
@@ -371,15 +370,15 @@ export const backend = {
    * @returns Promise resolving to aggregate project statistics
    */
   async getAllProjectsStats(): Promise<models.ProjectStats> {
-    return App.GetAllProjectsStats()
+    return App.GetAllProjectsStats() as Promise<models.ProjectStats>
   },
 
-  async getMCPConfig(): Promise<models.MCPServerConfig> {
-    return safeCall(() => App.GetMCPConfig())
+  async getMCPConfig(): Promise<MCPServerConfigDTO> {
+    return safeCall(() => App.GetMCPConfig() as Promise<MCPServerConfigDTO>)
   },
 
-  async updateMCPConfig(config: MCPConfigInput): Promise<models.MCPServerConfig> {
-    return App.UpdateMCPConfig(toMCPConfig(config))
+  async updateMCPConfig(config: MCPConfigInput): Promise<MCPServerConfigDTO> {
+    return App.UpdateMCPConfig(toMCPConfig(config)) as Promise<MCPServerConfigDTO>
   },
 
   async startMCPServer(): Promise<void> {
@@ -395,7 +394,7 @@ export const backend = {
   },
 
   async getMCPTools(): Promise<models.MCPTool[]> {
-    return App.GetMCPTools()
+    return (await App.GetMCPTools()) ?? []
   },
 
   async toggleMCPTool(name: string): Promise<void> {

@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import type { ONNXRuntimeSettings, ONNXRuntimeTestResult } from '../types';
 
@@ -136,7 +136,7 @@ export function useOnnxRuntimeSettings() {
 
   onMounted(() => {
     refresh();
-    unsubscribeProgress = EventsOn('runtime_download_progress', (p: any) => {
+    unsubscribeProgress = onBackendEvent('runtime_download_progress', (p: any) => {
       runtimeDownloadProgress.value = p;
     });
   });

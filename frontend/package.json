@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build:dev": "vue-tsc && vite build --minify false --mode development",
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
     "type-check": "vue-tsc --noEmit",
@@ -15,6 +16,7 @@
   "dependencies": {
     "@lucide/vue": "^1.96.0",
     "@vueuse/core": "^15.1.0",
+    "@wailsio/runtime": "^3.2.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "reka-ui": "^2.13.0",

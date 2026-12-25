@@ -29,7 +29,7 @@ frontend/
 │   ├── App.vue          # Root component
 │   ├── main.js          # Application entry point
 │   └── env.d.ts         # TypeScript declarations
-├── wailsjs/             # Wails-generated bindings
+├── bindings/            # Wails v3 generated bindings
 ├── package.json
 ├── tsconfig.json
 ├── vite.config.js
@@ -113,7 +113,7 @@ The `mockBackend.ts` service provides simulated responses for all backend operat
 
 **To integrate with real backend:**
 
-1. Import Wails bindings: `import { StartIndexing } from '../wailsjs/go/main/App'`
+1. Import Wails v3 bindings: `import { StartIndexing } from '../bindings/CodeTextor/app'`
 2. Replace mock calls with real bindings in each view
 3. Handle async responses and errors appropriately
 
