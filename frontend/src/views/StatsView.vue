@@ -1,331 +1,142 @@
-<!--
-  File: views/StatsView.vue
-  Purpose: Displays project statistics and indexing metadata.
-  Author: CodeTextor project
-  Notes: Shows aggregated information about indexed codebase.
--->
-
 <script setup lang="ts">
-import { ref, onMounted, watch, computed } from 'vue';
-import { useCurrentProject } from '../composables/useCurrentProject';
+import { BarChart3, Blocks, Code2, FileCode2, FolderOpen, HardDrive, RefreshCw } from '@lucide/vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { toast } from 'vue-sonner';
 import { backend } from '../api/backend';
+import { UiButton, UiCard, UiEmptyState, UiSpinner } from '../components/ui';
+import { useCurrentProject } from '../composables/useCurrentProject';
+import { formatBytes } from '../lib/formatters';
 import type { ProjectStats } from '../types';
-
-// Get current project
-const { currentProject } = useCurrentProject();
 
 type LegacyStats = ProjectStats & {
   indexSize?: number;
   lastIndexed?: Date | number | string;
 };
 
-// State
+const { currentProject } = useCurrentProject();
 const stats = ref<ProjectStats | null>(null);
-const isLoading = ref<boolean>(false);
+const isLoading = ref(false);
 
-/**
- * Loads project statistics from backend.
- */
 const loadStats = async () => {
   if (!currentProject.value) {
     stats.value = null;
     return;
   }
-
   isLoading.value = true;
-
   try {
-    const result = await backend.getProjectStats(currentProject.value.id);
-    stats.value = result;
+    stats.value = await backend.getProjectStats(currentProject.value.id);
   } catch (error: any) {
     console.error('Failed to load stats:', error);
-    alert('Failed to load stats: ' + (error?.message || String(error)));
+    toast.error(`Failed to load stats: ${error?.message || String(error)}`);
   } finally {
     isLoading.value = false;
   }
 };
 
-/**
- * Formats byte size to human-readable string.
- * @param bytes - Size in bytes
- * @returns Formatted string (e.g., "2.4 MB")
- */
-const formatBytes = (bytes: number = 0): string => {
-  const normalized = Math.max(bytes, 0);
-  if (normalized === 0) return '0 Bytes';
+const formattedDatabaseSize = computed(() => {
+  const current = stats.value as LegacyStats | null;
+  return formatBytes(Math.max(0, current?.databaseSize ?? current?.indexSize ?? 0));
+});
 
-  const k = 1024;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-  const i = Math.min(sizes.length - 1, Math.floor(Math.log(normalized) / Math.log(k)));
-  const value = normalized / Math.pow(k, i);
-
-  return `${Math.round(value * 100) / 100} ${sizes[i]}`;
-};
-
-/**
- * Formats date to locale string.
- * @param date - Date object or undefined
- * @returns Formatted date string
- */
-const formatDate = (date?: Date | number | string): string => {
-  if (!date) return 'Never';
-  const parsed = date instanceof Date ? date : new Date(date);
+const formattedLastIndexed = computed(() => {
+  const current = stats.value as LegacyStats | null;
+  const raw = current?.lastIndexedAt ?? current?.lastIndexed;
+  if (!raw) return 'Never';
+  const parsed = raw instanceof Date ? raw : new Date(raw);
   return Number.isNaN(parsed.getTime()) ? 'Invalid date' : parsed.toLocaleString();
-};
-
-const safeDatabaseSize = computed(() => {
-  const current = stats.value as LegacyStats | null;
-  if (!current) return 0;
-  return Math.max(0, current.databaseSize ?? current.indexSize ?? 0);
 });
 
-const formattedDatabaseSize = computed(() => formatBytes(safeDatabaseSize.value));
-
-const lastIndexedRaw = computed(() => {
-  const current = stats.value as LegacyStats | null;
-  if (!current) return undefined;
-  return current.lastIndexedAt ?? current.lastIndexed;
+const metrics = computed(() => {
+  if (!stats.value) return [];
+  return [
+    { label: 'Total Files', value: stats.value.totalFiles.toLocaleString(), icon: FileCode2 },
+    { label: 'Total Chunks', value: stats.value.totalChunks.toLocaleString(), icon: Blocks },
+    { label: 'Total Symbols', value: stats.value.totalSymbols.toLocaleString(), icon: Code2 },
+    { label: 'Index Size', value: formattedDatabaseSize.value, icon: HardDrive },
+  ];
 });
 
-const formattedLastIndexed = computed(() => formatDate(lastIndexedRaw.value));
-
-// Watch for current project changes
-watch(currentProject, () => {
-  loadStats();
-});
-
-// Load stats on component mount
-onMounted(() => {
-  loadStats();
-});
+watch(currentProject, loadStats);
+onMounted(loadStats);
 </script>
 
 <template>
-  <div class="stats-view">
-    <!-- No project selected -->
-    <div v-if="!currentProject" class="empty-state section">
-      <div class="empty-icon">📁</div>
-      <h3>No Project Selected</h3>
-      <p>Please select a project from the dropdown in the navbar to view statistics.</p>
-    </div>
+  <div class="mx-auto max-w-6xl space-y-5 p-6">
+    <UiCard v-if="!currentProject">
+      <UiEmptyState
+        title="No Project Selected"
+        description="Please select a project from the dropdown in the navbar to view statistics."
+      >
+        <template #icon>
+          <FolderOpen class="h-5 w-5" aria-hidden="true" />
+        </template>
+      </UiEmptyState>
+    </UiCard>
 
-    <!-- Loading state -->
-    <div v-else-if="isLoading" class="loading-state section">
-      <div class="spinner"></div>
-      <p>Loading statistics...</p>
-    </div>
+    <UiCard v-else-if="isLoading">
+      <div class="flex flex-col items-center justify-center gap-3 py-12">
+        <UiSpinner size="lg" label="Loading statistics" />
+        <p class="text-xs text-text-secondary">Loading statistics...</p>
+      </div>
+    </UiCard>
 
-    <!-- Stats display -->
-    <div v-else-if="stats" class="stats-container">
-      <!-- Summary cards -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-icon">📁</div>
-          <div class="stat-content">
-            <div class="stat-label">Total Files</div>
-            <div class="stat-value">{{ stats.totalFiles.toLocaleString() }}</div>
+    <template v-else-if="stats">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <UiCard v-for="metric in metrics" :key="metric.label">
+          <div class="flex items-center gap-3.5">
+            <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-accent-subtle text-accent-hover">
+              <component :is="metric.icon" class="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div class="min-w-0">
+              <p class="text-xs text-text-muted">{{ metric.label }}</p>
+              <p class="truncate font-mono text-xl font-semibold text-text-primary">
+                {{ metric.value }}
+              </p>
+            </div>
           </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-icon">🧩</div>
-          <div class="stat-content">
-            <div class="stat-label">Total Chunks</div>
-            <div class="stat-value">{{ stats.totalChunks.toLocaleString() }}</div>
-          </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-icon">🔤</div>
-          <div class="stat-content">
-            <div class="stat-label">Total Symbols</div>
-            <div class="stat-value">{{ stats.totalSymbols.toLocaleString() }}</div>
-          </div>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-icon">💾</div>
-          <div class="stat-content">
-            <div class="stat-label">Index Size</div>
-            <div class="stat-value">{{ formattedDatabaseSize }}</div>
-          </div>
-        </div>
+        </UiCard>
       </div>
 
-      <!-- Detailed info -->
-      <div class="info-section section">
-        <h3>Indexing Information</h3>
-        <div class="info-grid">
-          <div class="info-item">
-            <span class="info-label">Last Indexed:</span>
-            <span class="info-value">{{ formattedLastIndexed }}</span>
+      <UiCard>
+        <template #header>
+          <h3 class="text-sm font-semibold text-text-primary">Indexing Information</h3>
+          <UiButton variant="secondary" size="sm" @click="loadStats">
+            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Refresh Statistics</span>
+          </UiButton>
+        </template>
+
+        <dl class="grid grid-cols-1 gap-4 text-xs sm:grid-cols-3">
+          <div class="rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
+            <dt class="text-text-muted">Last Indexed</dt>
+            <dd class="mt-1 font-medium text-text-primary">{{ formattedLastIndexed }}</dd>
           </div>
-          <div class="info-item">
-            <span class="info-label">Average Chunks per File:</span>
-            <span class="info-value">
+          <div class="rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
+            <dt class="text-text-muted">Average Chunks per File</dt>
+            <dd class="mt-1 font-mono text-sm font-semibold text-text-primary">
               {{ stats.totalFiles > 0 ? (stats.totalChunks / stats.totalFiles).toFixed(1) : 'N/A' }}
-            </span>
+            </dd>
           </div>
-          <div class="info-item">
-            <span class="info-label">Average Symbols per File:</span>
-            <span class="info-value">
+          <div class="rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
+            <dt class="text-text-muted">Average Symbols per File</dt>
+            <dd class="mt-1 font-mono text-sm font-semibold text-text-primary">
               {{ stats.totalFiles > 0 ? (stats.totalSymbols / stats.totalFiles).toFixed(1) : 'N/A' }}
-            </span>
+            </dd>
           </div>
-        </div>
-      </div>
+        </dl>
+      </UiCard>
+    </template>
 
-      <!-- Refresh button -->
-      <div class="actions">
-        <button @click="loadStats" class="btn btn-primary">
-          Refresh Statistics
-        </button>
-      </div>
-    </div>
-
-    <!-- Empty state -->
-    <div v-else class="empty-state section">
-      <p>No statistics available. Please index a project first.</p>
-    </div>
+    <UiCard v-else>
+      <UiEmptyState
+        title="No statistics available"
+        description="Please index a project first to generate codebase statistics."
+        compact
+      >
+        <template #icon>
+          <BarChart3 class="h-5 w-5" aria-hidden="true" />
+        </template>
+      </UiEmptyState>
+    </UiCard>
   </div>
 </template>
-
-<style scoped>
-.stats-view {
-  max-width: 1200px;
-  margin: 0 auto;
-}
-
-.section {
-  background: #252526;
-  border: 1px solid #3e3e42;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-}
-
-.loading-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 3rem;
-  gap: 1rem;
-}
-
-.spinner {
-  width: 40px;
-  height: 40px;
-  border: 4px solid #3e3e42;
-  border-top-color: #007acc;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 1.5rem;
-  margin-bottom: 1.5rem;
-}
-
-.stat-card {
-  background: #252526;
-  border: 1px solid #3e3e42;
-  border-radius: 8px;
-  padding: 1.5rem;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 122, 204, 0.2);
-}
-
-.stat-icon {
-  font-size: 2.5rem;
-}
-
-.stat-content {
-  flex: 1;
-}
-
-.stat-label {
-  color: #858585;
-  font-size: 0.85rem;
-  margin-bottom: 0.25rem;
-}
-
-.stat-value {
-  color: #d4d4d4;
-  font-size: 1.8rem;
-  font-weight: 600;
-}
-
-.info-section h3 {
-  margin: 0 0 1rem 0;
-  color: #d4d4d4;
-}
-
-.info-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.info-item {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.75rem;
-  background: #1e1e1e;
-  border-radius: 4px;
-}
-
-.info-label {
-  color: #858585;
-  font-weight: 500;
-}
-
-.info-value {
-  color: #d4d4d4;
-  font-family: 'Courier New', monospace;
-}
-
-.actions {
-  display: flex;
-  justify-content: center;
-}
-
-.btn {
-  padding: 0.75rem 1.5rem;
-  border: none;
-  border-radius: 6px;
-  font-size: 0.95rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-primary {
-  background: #007acc;
-  color: white;
-}
-
-.btn-primary:hover {
-  background: #005a9e;
-}
-
-.empty-state {
-  text-align: center;
-  padding: 3rem;
-  color: #858585;
-}
-</style>

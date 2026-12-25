@@ -100,7 +100,7 @@ npm run type-check
 ⏳ Add keyboard shortcuts
 ⏳ Improve error handling
 
-See [docs/TODO.md](../docs/TODO.md) for the complete task list.
+See [docs/DESIGN_SYSTEM.md](../docs/DESIGN_SYSTEM.md) and [docs/DEV_GUIDE.md](../docs/DEV_GUIDE.md) for frontend architecture and development guidelines.
 
 ## Mock Backend
 

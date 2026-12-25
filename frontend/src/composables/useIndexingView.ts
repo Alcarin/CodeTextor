@@ -1,0 +1,258 @@
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { toast } from 'vue-sonner';
+import { EventsOn } from '../../wailsjs/runtime/runtime';
+import { backend } from '../api/backend';
+import type { IndexedFile, IndexingProgress, ProjectStats } from '../types';
+import { useCurrentProject } from './useCurrentProject';
+
+export function useIndexingView() {
+  const { currentProject, refreshCurrentProject } = useCurrentProject();
+
+  const progress = ref<IndexingProgress>({
+    totalFiles: 0,
+    processedFiles: 0,
+    currentFile: '',
+    status: 'idle',
+  });
+  const indexingEnabled = ref(false);
+  const projectStats = ref<ProjectStats | null>(null);
+  const statsError = ref('');
+  const isLoadingStats = ref(false);
+  const indexedFiles = ref<IndexedFile[]>([]);
+  const isLoadingFiles = ref(false);
+  const searchText = ref('');
+  const languageFilter = ref('');
+  const supportedExtensions = ref<string[]>([]);
+  const sortKey = ref<'path' | 'symbols' | 'lines' | 'lastModified'>('path');
+  const sortOrder = ref<1 | -1>(1);
+  const isInitializing = ref(false);
+  let progressEventOff: (() => void) | null = null;
+
+  const isIndexing = computed(() => progress.value.status === 'indexing');
+  const progressPercentage = computed(() =>
+    progress.value.totalFiles === 0
+      ? 0
+      : Math.round((progress.value.processedFiles / progress.value.totalFiles) * 100)
+  );
+  const hasCurrentProject = computed(() => currentProject.value !== null);
+  const includePathsCount = computed(() => currentProject.value?.config.includePaths?.length || 0);
+  const excludePathsCount = computed(() => currentProject.value?.config.excludePatterns?.length || 0);
+
+  const availableLanguages = computed(() => {
+    const dataset = new Set<string>();
+    indexedFiles.value.forEach((f) => f.languages?.forEach((l) => dataset.add(l)));
+    return Array.from(dataset).sort();
+  });
+
+  const displayedFiles = computed(() => {
+    let filtered = [...indexedFiles.value];
+    if (searchText.value) {
+      const q = searchText.value.toLowerCase();
+      filtered = filtered.filter((f) => f.path.toLowerCase().includes(q));
+    }
+    if (languageFilter.value) {
+      filtered = filtered.filter((f) => f.languages?.includes(languageFilter.value));
+    }
+    filtered.sort((a: any, b: any) => {
+      const valA = a[sortKey.value];
+      const valB = b[sortKey.value];
+      if (typeof valA === 'string' && typeof valB === 'string') {
+        return valA.localeCompare(valB) * sortOrder.value;
+      }
+      return ((valA || 0) - (valB || 0)) * sortOrder.value;
+    });
+    return filtered;
+  });
+
+  const toggleSort = (key: 'path' | 'symbols' | 'lines' | 'lastModified') => {
+    if (sortKey.value === key) {
+      sortOrder.value = sortOrder.value === 1 ? -1 : 1;
+    } else {
+      sortKey.value = key;
+      sortOrder.value = 1;
+    }
+  };
+
+  const loadProjectStats = async () => {
+    if (!currentProject.value) {
+      projectStats.value = null;
+      statsError.value = '';
+      return;
+    }
+    isLoadingStats.value = true;
+    try {
+      projectStats.value = (await backend.getProjectStats(currentProject.value.id)) || null;
+      statsError.value = '';
+    } catch (error) {
+      console.error('Failed to load project stats:', error);
+      statsError.value = error instanceof Error ? error.message : 'Unknown error';
+      projectStats.value = null;
+    } finally {
+      isLoadingStats.value = false;
+    }
+  };
+
+  const fetchIndexedFiles = async () => {
+    if (!currentProject.value) return;
+    isLoadingFiles.value = true;
+    try {
+      indexedFiles.value = (await backend.getIndexedFiles(currentProject.value.id)) || [];
+    } catch (error) {
+      console.error('Failed to fetch indexed files:', error);
+    } finally {
+      isLoadingFiles.value = false;
+    }
+  };
+
+  const triggerIndexingRun = async (): Promise<boolean> => {
+    if (!currentProject.value) return false;
+    try {
+      await backend.startIndexing(currentProject.value.id);
+      await loadProjectStats();
+      return true;
+    } catch (error: any) {
+      console.error('Failed to start indexing:', error);
+      toast.error(`Failed to start indexing: ${error?.message || String(error)}`);
+      return false;
+    }
+  };
+
+  const toggleContinuousIndexing = async (enable: boolean) => {
+    if (!currentProject.value) return;
+    if (enable) {
+      try {
+        await backend.setProjectIndexing(currentProject.value.id, true);
+        await refreshCurrentProject();
+        const started = await triggerIndexingRun();
+        if (!started) {
+          await backend.setProjectIndexing(currentProject.value.id, false);
+          await refreshCurrentProject();
+          indexingEnabled.value = false;
+          return;
+        }
+        indexingEnabled.value = true;
+      } catch (error: any) {
+        toast.error(error?.message || 'Failed to enable indexing');
+        indexingEnabled.value = false;
+      }
+    } else {
+      try {
+        await backend.setProjectIndexing(currentProject.value.id, false);
+        await refreshCurrentProject();
+        await loadProjectStats();
+        await backend.stopIndexing(currentProject.value.id);
+        indexingEnabled.value = false;
+        progress.value = { ...progress.value, status: 'idle', currentFile: '', error: '' };
+      } catch (error: any) {
+        toast.error(error?.message || 'Failed to disable indexing');
+      }
+    }
+  };
+
+  const refreshAfterSettingsSave = async () => {
+    await refreshCurrentProject();
+    await loadProjectStats();
+    await fetchIndexedFiles();
+  };
+
+  onMounted(async () => {
+    progressEventOff = EventsOn('project:status', (payload: any) => {
+      if (!payload?.projectId || !currentProject.value) return;
+      if (payload.projectId !== currentProject.value.id) return;
+
+      const previousStatus = progress.value.status;
+      progress.value = {
+        totalFiles: payload.totalFiles,
+        processedFiles: payload.processedFiles,
+        currentFile: payload.currentFile || '',
+        status: payload.status,
+        error: payload.error,
+      };
+
+      if (payload.status === 'completed' && previousStatus !== 'completed') {
+        loadProjectStats();
+        fetchIndexedFiles();
+      }
+      if (payload.status === 'error') indexingEnabled.value = false;
+
+      const projectId = currentProject.value?.id;
+      if (payload.status === 'completed' && indexingEnabled.value && projectId) {
+        triggerIndexingRun().then((started) => {
+          if (!started) {
+            indexingEnabled.value = false;
+            backend.setProjectIndexing(projectId, false);
+          }
+        });
+      }
+    });
+
+    if (!currentProject.value) return;
+    isInitializing.value = true;
+    try {
+      await refreshCurrentProject();
+      await loadProjectStats();
+      if (!currentProject.value) return;
+
+      indexingEnabled.value = currentProject.value.isIndexing;
+      progress.value = await backend.getIndexingProgress(currentProject.value.id);
+      await fetchIndexedFiles();
+      supportedExtensions.value = (await backend.getSupportedExtensions()) || [];
+    } finally {
+      isInitializing.value = false;
+    }
+  });
+
+  onBeforeUnmount(() => {
+    progressEventOff?.();
+    progressEventOff = null;
+  });
+
+  watch(currentProject, async (project, previous) => {
+    if (isInitializing.value) return;
+    if (project && (!previous || project.id !== previous.id)) {
+      isInitializing.value = true;
+      try {
+        await refreshCurrentProject();
+        await loadProjectStats();
+        if (!currentProject.value) return;
+        indexingEnabled.value = currentProject.value.isIndexing;
+        progress.value = { totalFiles: 0, processedFiles: 0, currentFile: '', status: 'idle' };
+        await fetchIndexedFiles();
+      } finally {
+        isInitializing.value = false;
+      }
+    } else if (!project) {
+      indexingEnabled.value = false;
+      progress.value = { totalFiles: 0, processedFiles: 0, currentFile: '', status: 'idle' };
+      indexedFiles.value = [];
+      projectStats.value = null;
+      statsError.value = '';
+    }
+  });
+
+  return {
+    currentProject,
+    progress,
+    indexingEnabled,
+    projectStats,
+    statsError,
+    isLoadingStats,
+    indexedFiles,
+    isLoadingFiles,
+    searchText,
+    languageFilter,
+    supportedExtensions,
+    sortKey,
+    sortOrder,
+    isIndexing,
+    progressPercentage,
+    hasCurrentProject,
+    includePathsCount,
+    excludePathsCount,
+    availableLanguages,
+    displayedFiles,
+    toggleSort,
+    toggleContinuousIndexing,
+    refreshAfterSettingsSave,
+  };
+}

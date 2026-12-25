@@ -1,576 +1,182 @@
-<!--
-  File: views/SearchView.vue
-  Purpose: Semantic search interface with result display.
-  Author: CodeTextor project
-  Notes: Provides query input, filters, and displays search results with similarity scores.
--->
-
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { useCurrentProject } from '../composables/useCurrentProject';
+import { Check, Copy, Search, X } from '@lucide/vue';
+import { useClipboard } from '@vueuse/core';
+import { computed, ref } from 'vue';
+import { toast } from 'vue-sonner';
 import { backend } from '../api/backend';
-import type { SearchResponse, Chunk } from '../types';
+import SearchResultCard from '../components/search/SearchResultCard.vue';
+import {
+  UiAlert,
+  UiBadge,
+  UiButton,
+  UiCard,
+  UiEmptyState,
+  UiFormField,
+  UiTextarea,
+} from '../components/ui';
+import { useCurrentProject } from '../composables/useCurrentProject';
+import type { Chunk, SearchResponse } from '../types';
 
-// Get current project
 const { currentProject } = useCurrentProject();
+const { copy, copied } = useClipboard({ copiedDuring: 1500 });
 
-// State
-const query = ref<string>('');
-const topK = ref<number>(10);
-const isSearching = ref<boolean>(false);
+const query = ref('');
+const topK = ref(10);
+const isSearching = ref(false);
+const searchError = ref('');
 const searchResults = ref<SearchResponse | null>(null);
 const selectedChunk = ref<Chunk | null>(null);
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
 
-/**
- * Adjusts the height of the textarea to fit content.
- */
-const adjustHeight = () => {
-  const textarea = textareaRef.value;
-  if (textarea) {
-    textarea.style.height = 'auto';
-    if (textarea.value) {
-      // scrollHeight includes padding. Add 2px for borders (box-sizing: border-box)
-      textarea.style.height = `${textarea.scrollHeight + 2}px`;
-    } else {
-      // Reset to default height if empty (handled by CSS min-height)
-      textarea.style.height = '';
-    }
-  }
-};
+const hasResults = computed(() => Boolean(searchResults.value?.chunks.length));
 
-onMounted(() => {
-  adjustHeight();
-});
-
-// Computed
-const hasResults = computed(() => searchResults.value && searchResults.value.chunks.length > 0);
-
-/**
- * Executes semantic search with current query parameters.
- */
 const performSearch = async () => {
   if (!currentProject.value) {
-    alert('Please select a project first');
+    toast.error('Please select a project first');
     return;
   }
-
   if (!query.value.trim()) {
-    alert('Please enter a search query');
+    toast.error('Please enter a search query');
     return;
   }
 
   isSearching.value = true;
-
+  searchError.value = '';
   try {
-    const results = await backend.search(currentProject.value.id, query.value, topK.value);
-
-    searchResults.value = results;
-    selectedChunk.value = null; // Clear selection
+    searchResults.value = await backend.search(currentProject.value.id, query.value, topK.value);
+    selectedChunk.value = null;
   } catch (error: any) {
     console.error('Failed to search:', error);
-    alert('Failed to search: ' + (error?.message || String(error)));
+    const msg = `Failed to search: ${error?.message || String(error)}`;
+    searchError.value = msg;
+    toast.error(msg);
   } finally {
     isSearching.value = false;
   }
 };
 
-/**
- * Selects a chunk to display its full content.
- * @param chunk - The chunk to select
- */
-const selectChunk = (chunk: Chunk) => {
-  selectedChunk.value = chunk;
-};
-
-/**
- * Clears current search results and resets form.
- */
 const clearSearch = () => {
   searchResults.value = null;
   selectedChunk.value = null;
+  searchError.value = '';
 };
 
-/**
- * Formats similarity score as percentage.
- * @param similarity - Similarity score (0-1)
- * @returns Formatted percentage string
- */
-const formatSimilarity = (similarity?: number): string => {
-  if (!similarity) return 'N/A';
-  return `${(similarity * 100).toFixed(1)}%`;
-};
-
-/**
- * Gets color class based on similarity score.
- * @param similarity - Similarity score (0-1)
- * @returns CSS class name
- */
-const getSimilarityColor = (similarity?: number): string => {
-  if (!similarity) return 'similarity-low';
-  if (similarity > 0.8) return 'similarity-high';
-  if (similarity > 0.6) return 'similarity-medium';
-  return 'similarity-low';
+const copySelectedChunk = async () => {
+  if (!selectedChunk.value?.content) return;
+  await copy(selectedChunk.value.content);
+  toast.success('Snippet copied to clipboard');
 };
 </script>
 
 <template>
-  <div class="search-view">
-    <!-- Search form -->
-    <div class="search-form section">
-      <div class="form-inline">
-        <div class="form-group inline">
-          <label for="query">Search Query</label>
-          <textarea
+  <div class="mx-auto max-w-7xl space-y-5 p-6">
+    <UiCard>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <UiFormField label="Search Query" for-id="query" class="flex-1">
+          <UiTextarea
             id="query"
-            ref="textareaRef"
             v-model="query"
+            :rows="1"
             placeholder="e.g., 'function that handles user authentication'"
-            class="input-text input-area"
-            @keydown.enter.prevent="performSearch"
-            @input="adjustHeight"
             :disabled="isSearching"
-            rows="1"
-          ></textarea>
-        </div>
-        <div class="form-group inline compact">
-          <label for="topK">Max Results</label>
+            @keydown.enter.prevent="performSearch"
+          />
+        </UiFormField>
+
+        <UiFormField label="Max Results" for-id="topK" class="w-full sm:w-28">
           <input
             id="topK"
             v-model.number="topK"
             type="number"
             min="1"
             max="50"
-            class="input-number"
             :disabled="isSearching"
+            class="h-9 w-full rounded-sm border border-border-default bg-surface-input px-3 text-sm text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-subtle"
           />
-        </div>
-        <div class="form-actions inline">
-          <button
+        </UiFormField>
+
+        <div class="flex items-center gap-2">
+          <UiButton
+            variant="primary"
+            data-testid="search-submit-btn"
+            :disabled="!query.trim()"
+            :loading="isSearching"
             @click="performSearch"
-            :disabled="isSearching || !query.trim()"
-            class="btn btn-primary"
           >
-            {{ isSearching ? 'Searching...' : 'Search' }}
-          </button>
-          <button
-            v-if="hasResults"
-            @click="clearSearch"
-            class="btn btn-secondary"
-          >
+            <Search v-if="!isSearching" class="h-4 w-4" aria-hidden="true" />
+            <span>{{ isSearching ? 'Searching...' : 'Search' }}</span>
+          </UiButton>
+          <UiButton v-if="hasResults" variant="secondary" @click="clearSearch">
             Clear
-          </button>
+          </UiButton>
         </div>
       </div>
-    </div>
+    </UiCard>
 
-    <!-- Search results -->
-    <div v-if="searchResults" class="results-section">
-      <div class="results-header">
-        <h3>Results</h3>
-        <div class="results-meta">
+    <UiAlert v-if="searchError" variant="danger" dismissible @dismiss="searchError = ''">
+      {{ searchError }}
+    </UiAlert>
+
+    <div v-if="searchResults" class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-text-primary">Results</h3>
+        <span class="font-mono text-xs text-text-secondary">
           Found {{ searchResults.totalResults }} results in {{ searchResults.queryTime }}ms
-        </div>
+        </span>
       </div>
 
-      <div v-if="hasResults" class="results-container">
-        <!-- Results list -->
-        <div class="results-list">
-          <div
+      <div v-if="hasResults" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div :class="selectedChunk ? 'space-y-2 lg:col-span-5' : 'space-y-2 lg:col-span-12'">
+          <SearchResultCard
             v-for="chunk in searchResults.chunks"
             :key="chunk.id"
-            :class="['result-item', { selected: selectedChunk?.id === chunk.id }]"
-            @click="selectChunk(chunk)"
-          >
-            <div class="result-header">
-              <span class="result-name">{{ chunk.symbolName || 'unnamed' }}</span>
-              <span :class="['result-similarity', getSimilarityColor(chunk.similarity)]">
-                {{ formatSimilarity(chunk.similarity) }}
-              </span>
-            </div>
-            <div class="result-meta">
-              <span class="result-kind">{{ chunk.symbolKind }}</span>
-              <span class="result-location">{{ chunk.filePath }}:{{ chunk.lineStart }}</span>
-            </div>
-          </div>
+            :chunk="chunk"
+            :selected="selectedChunk?.id === chunk.id"
+            @select="selectedChunk = $event"
+          />
         </div>
 
-        <!-- Selected chunk detail -->
-        <div v-if="selectedChunk" class="chunk-detail">
-          <div class="detail-header">
-            <h4>{{ selectedChunk.symbolName || 'unnamed' }}</h4>
-            <button @click="selectedChunk = null" class="btn-close">×</button>
-          </div>
-          <div class="detail-meta">
-            <span>{{ selectedChunk.symbolKind }}</span>
-            <span>Lines {{ selectedChunk.lineStart }}-{{ selectedChunk.lineEnd }}</span>
-          </div>
-          <div class="detail-path">{{ selectedChunk.filePath }}</div>
-          <pre class="detail-code"><code>{{ selectedChunk.content }}</code></pre>
-        </div>
+        <UiCard v-if="selectedChunk" padding="none" class="lg:col-span-7">
+          <template #header>
+            <div class="min-w-0">
+              <h4 class="truncate text-sm font-semibold text-text-primary">
+                {{ selectedChunk.symbolName || 'unnamed' }}
+              </h4>
+              <p class="truncate font-mono text-[11px] text-text-muted">
+                {{ selectedChunk.filePath }}
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <UiBadge v-if="selectedChunk.symbolKind" variant="neutral" size="sm">
+                {{ selectedChunk.symbolKind }}
+              </UiBadge>
+              <UiBadge variant="accent" size="sm">
+                Lines {{ selectedChunk.lineStart }}–{{ selectedChunk.lineEnd }}
+              </UiBadge>
+              <UiButton variant="ghost" size="icon" aria-label="Copy snippet" @click="copySelectedChunk">
+                <Check v-if="copied" class="h-3.5 w-3.5 text-success-text" />
+                <Copy v-else class="h-3.5 w-3.5" />
+              </UiButton>
+              <UiButton variant="ghost" size="icon" aria-label="Close preview" @click="selectedChunk = null">
+                <X class="h-4 w-4" />
+              </UiButton>
+            </div>
+          </template>
+
+          <pre class="max-h-[60vh] overflow-auto bg-surface-input p-4 font-mono text-xs leading-5 text-text-primary"><code>{{ selectedChunk.content }}</code></pre>
+        </UiCard>
       </div>
 
-      <div v-else class="no-results">
-        No results found for your query. Try different search terms.
-      </div>
+      <UiCard v-else>
+        <UiEmptyState
+          title="No results found"
+          description="Try different search terms or increase the max results limit."
+          compact
+        >
+          <template #icon>
+            <Search class="h-5 w-5" aria-hidden="true" />
+          </template>
+        </UiEmptyState>
+      </UiCard>
     </div>
   </div>
 </template>
-
-<style scoped>
-.search-view {
-  max-width: 1400px;
-  margin: 0 auto;
-  text-align: left;
-}
-
-.search-form.section {
-  max-width: 1100px;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 1rem 1.25rem;
-}
-
-.form-inline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 2rem;
-}
-
-.form-group.inline label {
-  margin-bottom: 0.35rem;
-}
-
-.form-group.inline {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  flex: 1 1 300px; /* Grow, shrink, basis */
-  margin-bottom: 0;
-}
-
-.form-group.inline .input-text {
-  width: 100%;
-}
-
-.form-group.inline.compact {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 100px;
-}
-
-.section {
-  background: #252526;
-  border: 1px solid #3e3e42;
-  border-radius: 8px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-}
-
-.form-group {
-  margin-bottom: 1rem;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: #d4d4d4;
-  font-weight: 500;
-}
-
-.input-text {
-  width: 100%;
-  padding: 0.45rem 0.65rem;
-  background: #1e1e1e;
-  border: 1px solid #3e3e42;
-  border-radius: 4px;
-  color: #d4d4d4;
-  font-size: 0.95rem;
-}
-
-.input-text:focus {
-  outline: none;
-  border-color: #007acc;
-}
-
-.input-area {
-  box-sizing: border-box;
-  resize: none; /* Disable manual resize to rely on auto-resize */
-  min-height: 36px; /* Exact height: Content(~23px) + Padding(~11px) + Border(2px) */
-  height: auto;
-  overflow-y: hidden; /* Hide scrollbar */
-  font-family: inherit;
-  line-height: 1.5;
-  padding: 0.35rem 0.65rem;
-}
-
-.form-row {
-  display: flex;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.input-number {
-  width: 100%;
-  min-width: 70px;
-  padding: 0.4rem 0.55rem;
-  background: #1e1e1e;
-  border: 1px solid #3e3e42;
-  border-radius: 4px;
-  color: #d4d4d4;
-}
-
-.form-actions {
-  display: flex;
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-
-.form-actions.inline {
-  margin-top: 0;
-  display: flex;
-  align-items: center;
-  padding-bottom: 0;
-  gap: 0.5rem;
-  align-self: flex-start;
-  margin-top: 1.7rem; /* Align with input fields (label height + gap) */
-}
-.form-actions.inline .btn {
-  min-width: 90px;
-  align-self: flex-end;
-}
-
-.btn {
-  padding: 0.45rem 1.1rem;
-  border: none;
-  border-radius: 6px;
-  font-size: 0.95rem;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: #007acc;
-  color: white;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #005a9e;
-}
-
-.btn-secondary {
-  background: #6c757d;
-  color: white;
-}
-
-.btn-secondary:hover {
-  background: #5a6268;
-}
-
-.results-section {
-  background: #252526;
-  border: 1px solid #3e3e42;
-  border-radius: 8px;
-  padding: 1.5rem;
-}
-
-.results-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid #3e3e42;
-}
-
-.results-header h3 {
-  margin: 0;
-  color: #d4d4d4;
-}
-
-.results-meta {
-  color: #858585;
-  font-size: 0.9rem;
-}
-
-.results-container {
-  display: grid;
-  grid-template-columns: 360px 1fr;
-  gap: 1.5rem;
-  min-height: 400px;
-}
-
-.results-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  overflow-y: auto;
-  max-height: 600px;
-}
-
-@media (max-width: 1100px) {
-  .results-container {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 900px) {
-  .form-group.inline {
-    flex: 1 1 100%;
-  }
-
-  .form-group.inline.compact {
-    flex: 0 0 100px;
-  }
-}
-
-.result-item {
-  padding: 1rem;
-  background: #1e1e1e;
-  border: 1px solid #3e3e42;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.result-item:hover {
-  background: #2d2d30;
-  border-color: #007acc;
-}
-
-.result-item.selected {
-  background: #2d2d30;
-  border-color: #007acc;
-  border-width: 2px;
-}
-
-.result-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
-.result-name {
-  font-weight: 600;
-  color: #d4d4d4;
-}
-
-.result-similarity {
-  padding: 0.25rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.similarity-high {
-  background: #28a745;
-  color: white;
-}
-
-.similarity-medium {
-  background: #ffc107;
-  color: #000;
-}
-
-.similarity-low {
-  background: #6c757d;
-  color: white;
-}
-
-.result-meta {
-  display: flex;
-  gap: 0.75rem;
-  font-size: 0.85rem;
-  color: #858585;
-}
-
-.result-kind {
-  padding: 0.125rem 0.5rem;
-  background: #007acc;
-  border-radius: 3px;
-  color: white;
-}
-
-.chunk-detail {
-  background: #1e1e1e;
-  border: 1px solid #3e3e42;
-  border-radius: 6px;
-  padding: 1.5rem;
-  overflow: auto;
-}
-
-.detail-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.75rem;
-}
-
-.detail-header h4 {
-  margin: 0;
-  color: #d4d4d4;
-}
-
-.btn-close {
-  background: transparent;
-  border: none;
-  color: #858585;
-  font-size: 1.5rem;
-  cursor: pointer;
-  padding: 0;
-  width: 30px;
-  height: 30px;
-}
-
-.btn-close:hover {
-  color: #d4d4d4;
-}
-
-.detail-meta {
-  display: flex;
-  gap: 1rem;
-  margin-bottom: 0.5rem;
-  font-size: 0.85rem;
-  color: #858585;
-}
-
-.detail-path {
-  color: #007acc;
-  font-family: 'Courier New', monospace;
-  font-size: 0.85rem;
-  margin-bottom: 1rem;
-}
-
-.detail-code {
-  background: #0d1117;
-  border: 1px solid #3e3e42;
-  border-radius: 4px;
-  padding: 1rem;
-  overflow-x: auto;
-  margin: 0;
-}
-
-.detail-code code {
-  color: #d4d4d4;
-  font-family: 'Courier New', monospace;
-  font-size: 0.9rem;
-  line-height: 1.5;
-  display: block;
-  white-space: pre-wrap;
-  text-align: left;
-}
-
-.no-results {
-  padding: 3rem;
-  text-align: center;
-  color: #858585;
-}
-
-</style>

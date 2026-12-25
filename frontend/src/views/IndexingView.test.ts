@@ -119,7 +119,7 @@ describe('IndexingView.vue', () => {
 
     expect(wrapper.text()).toContain('Test Project');
     expect(wrapper.text()).toContain('Embedding Model');
-    expect(wrapper.find('button.btn-secondary').text()).toContain('Edit Configuration');
+    expect(wrapper.find('.summary-actions button').text()).toContain('Edit Configuration');
     
     // Check summary values
     expect(wrapper.text()).toContain('Model 1');

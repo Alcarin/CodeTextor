@@ -98,8 +98,8 @@ describe('MCPView.vue', () => {
     const wrapper = mountComponent();
     await flushPromises();
 
-    const toggleInput = wrapper.find('input[type="checkbox"]');
-    await toggleInput.trigger('change');
+    const toggleBtn = wrapper.get('button[role="switch"]');
+    await toggleBtn.trigger('click');
     await flushPromises();
 
     expect(startServerSpy).toHaveBeenCalled();
@@ -128,8 +128,8 @@ describe('MCPView.vue', () => {
     const wrapper = mountComponent();
     await flushPromises();
 
-    const toggleInput = wrapper.find('input[type="checkbox"]');
-    await toggleInput.trigger('change');
+    const toggleBtn = wrapper.get('button[role="switch"]');
+    await toggleBtn.trigger('click');
     await flushPromises();
 
     expect(stopServerSpy).toHaveBeenCalled();

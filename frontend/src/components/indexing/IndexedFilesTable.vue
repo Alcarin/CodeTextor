@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { ArrowDown, ArrowUp, FolderSearch, Search } from '@lucide/vue';
+import type { IndexedFile } from '../../types';
+import { UiBadge, UiCard, UiEmptyState, UiInput, UiSpinner } from '../ui';
+
+defineProps<{
+  files: IndexedFile[];
+  isLoading: boolean;
+  availableLanguages: string[];
+  supportedExtensions: string[];
+  sortKey: 'path' | 'symbols' | 'lines' | 'lastModified';
+  sortOrder: 1 | -1;
+}>();
+
+const searchText = defineModel<string>('search', { required: true });
+const languageFilter = defineModel<string>('language', { required: true });
+
+const emit = defineEmits<{
+  sort: [key: 'path' | 'symbols' | 'lines' | 'lastModified'];
+}>();
+
+const getFileName = (relativePath: string) => {
+  const parts = (relativePath || '').split('/');
+  return parts[parts.length - 1] || relativePath;
+};
+
+const formatTimestamp = (timestamp: number) =>
+  timestamp ? new Date(timestamp * 1000).toLocaleString() : '—';
+</script>
+
+<template>
+  <UiCard padding="none">
+    <template #header>
+      <div class="space-y-0.5">
+        <h3 class="text-sm font-semibold text-text-primary">Indexed Files Dashboard</h3>
+        <p class="text-xs text-text-secondary">
+          Monitor and explore all code files in the semantic index.
+          <span v-if="supportedExtensions.length > 0" class="text-text-muted">
+            Supported: {{ supportedExtensions.join(', ') }}
+          </span>
+        </p>
+      </div>
+    </template>
+
+    <div class="flex flex-wrap items-center gap-2.5 border-b border-border-subtle px-4 py-3">
+      <div class="relative min-w-[220px] flex-1">
+        <Search
+          class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted"
+          aria-hidden="true"
+        />
+        <UiInput
+          v-model="searchText"
+          placeholder="Search files by path..."
+          class="pl-8 text-xs"
+        />
+      </div>
+
+      <select
+        v-model="languageFilter"
+        aria-label="Filter by language"
+        class="h-9 rounded-sm border border-border-default bg-surface-input px-3 text-xs text-text-primary focus:border-accent focus:outline-none"
+      >
+        <option value="">All Languages</option>
+        <option v-for="lang in availableLanguages" :key="lang" :value="lang">
+          {{ lang.charAt(0).toUpperCase() + lang.slice(1) }}
+        </option>
+      </select>
+    </div>
+
+    <div v-if="isLoading" class="flex items-center justify-center gap-2 py-12 text-xs text-text-secondary">
+      <UiSpinner size="sm" label="Loading file metadata" />
+      <span>Loading file metadata…</span>
+    </div>
+
+    <div v-else-if="files.length > 0" class="overflow-x-auto">
+      <table class="w-full border-collapse text-left text-xs">
+        <thead>
+          <tr class="border-b border-border-subtle bg-surface-sidebar/60 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+            <th class="cursor-pointer px-4 py-2.5 select-none hover:text-text-primary" @click="emit('sort', 'path')">
+              <span class="inline-flex items-center gap-1">
+                File Path
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'path'" class="h-3 w-3" />
+              </span>
+            </th>
+            <th class="px-4 py-2.5">Languages</th>
+            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'symbols')">
+              <span class="inline-flex items-center gap-1">
+                Symbols
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'symbols'" class="h-3 w-3" />
+              </span>
+            </th>
+            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'lines')">
+              <span class="inline-flex items-center gap-1">
+                Lines
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lines'" class="h-3 w-3" />
+              </span>
+            </th>
+            <th class="px-4 py-2.5">Size</th>
+            <th class="cursor-pointer px-4 py-2.5 select-none hover:text-text-primary" @click="emit('sort', 'lastModified')">
+              <span class="inline-flex items-center gap-1">
+                Last Modified
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lastModified'" class="h-3 w-3" />
+              </span>
+            </th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border-subtle">
+          <tr v-for="file in files" :key="file.path" class="transition-colors hover:bg-surface-elevated/60">
+            <td class="px-4 py-2.5">
+              <div class="font-medium text-text-primary">{{ getFileName(file.path) }}</div>
+              <div class="font-mono text-[11px] text-text-muted">{{ file.path }}</div>
+            </td>
+            <td class="px-4 py-2.5">
+              <div class="flex flex-wrap gap-1">
+                <UiBadge v-for="lang in file.languages" :key="lang" variant="info" size="sm">
+                  {{ lang }}
+                </UiBadge>
+                <span v-if="!file.languages?.length" class="text-text-muted">text</span>
+              </div>
+            </td>
+            <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.symbols }}</td>
+            <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.lines }}</td>
+            <td class="px-4 py-2.5 font-mono text-text-secondary">{{ file.size }}</td>
+            <td class="px-4 py-2.5 text-text-secondary">{{ formatTimestamp(file.lastModified) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <UiEmptyState
+      v-else
+      :title="searchText || languageFilter ? 'No files match your filters' : 'No files indexed yet'"
+      :description="
+        searchText || languageFilter
+          ? 'Try adjusting your search query or language filter.'
+          : 'Enable indexing above to populate the semantic index.'
+      "
+      compact
+    >
+      <template #icon>
+        <FolderSearch class="h-5 w-5" aria-hidden="true" />
+      </template>
+    </UiEmptyState>
+  </UiCard>
+</template>

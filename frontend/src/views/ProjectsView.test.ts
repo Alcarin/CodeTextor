@@ -106,7 +106,7 @@ describe('ProjectsView.vue', () => {
     const wrapper = mount(ProjectsView);
     await flushPromises();
 
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="create-project-btn"]').trigger('click');
     expect(wrapper.findComponent({ name: 'ProjectFormModal' }).exists()).toBe(true);
   });
 
@@ -117,11 +117,9 @@ describe('ProjectsView.vue', () => {
     const wrapper = mount(ProjectsView);
     await flushPromises();
 
-    // Open modal
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="create-project-btn"]').trigger('click');
     const modal = wrapper.findComponent({ name: 'ProjectFormModal' });
-    
-    // Simulate save event with a valid project
+
     await modal.vm.$emit('save', savedProject);
     await flushPromises();
 

@@ -53,7 +53,7 @@ describe('SearchView.vue', () => {
 
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="search-submit-btn"]').trigger('click');
     await flushPromises();
 
     expect(semanticSearchSpy).toHaveBeenCalledWith('p1', 'test query', 10);
@@ -68,7 +68,7 @@ describe('SearchView.vue', () => {
 
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="search-submit-btn"]').trigger('click');
     await flushPromises();
 
     expect(wrapper.text()).toContain('Found 2 results in 123ms');
@@ -83,24 +83,23 @@ describe('SearchView.vue', () => {
 
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="search-submit-btn"]').trigger('click');
 
-    expect(wrapper.find('button.btn-primary').attributes('disabled')).toBeDefined();
-    expect(wrapper.find('button.btn-primary').text()).toContain('Searching...');
+    const submitBtn = wrapper.get('[data-testid="search-submit-btn"]');
+    expect(submitBtn.attributes('disabled')).toBeDefined();
+    expect(submitBtn.text()).toContain('Searching...');
   });
 
   it('shows an error message on search failure', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     backendMock.search.mockRejectedValue(new Error('Search failed'));
- 
+
     const wrapper = mountComponent();
     await wrapper.find('#query').setValue('test query');
-    await wrapper.find('button.btn-primary').trigger('click');
+    await wrapper.get('[data-testid="search-submit-btn"]').trigger('click');
     await flushPromises();
- 
-    expect(alertSpy).toHaveBeenCalledWith('Failed to search: Search failed');
-    alertSpy.mockRestore();
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Failed to search: Search failed');
     consoleSpy.mockRestore();
   });
 });

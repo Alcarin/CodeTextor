@@ -228,7 +228,6 @@ Please read the [Developer Guide](./docs/DEV_GUIDE.md) before contributing.
 ## 📜 License
 
 CodeTextor is released under the **MIT License**.
-See [LICENSE](./LICENSE) for details.
 
 ---
 

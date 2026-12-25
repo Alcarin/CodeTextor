@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
-import ProjectFormModal from './ProjectFormModal.vue';
+import { flushPromises, mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '../api/backend';
+import ProjectFormModal from './ProjectFormModal.vue';
 
 vi.mock('../api/backend', () => ({
   backend: {
@@ -11,21 +11,31 @@ vi.mock('../api/backend', () => ({
     updateProject: vi.fn(),
     updateProjectConfig: vi.fn(),
     selectDirectory: vi.fn(),
-  }
+  },
 }));
 
 describe('ProjectFormModal.vue', () => {
   const mockEmbeddingModels = [
     { id: 'm1', displayName: 'Model 1', backend: 'onnx', dimension: 384 },
-    { id: 'm2', displayName: 'Model 2', backend: 'openai', dimension: 1536 }
+    { id: 'm2', displayName: 'Model 2', backend: 'openai', dimension: 1536 },
   ];
+
+  const mountModal = (project: any = null) =>
+    mount(ProjectFormModal, {
+      props: { project },
+      global: {
+        stubs: {
+          Teleport: { template: '<div><slot /></div>' },
+        },
+      },
+    });
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(backend.listEmbeddingModels).mockResolvedValue(mockEmbeddingModels as any);
     vi.mocked(backend.getEmbeddingCapabilities).mockResolvedValue({
       onnxRuntimeAvailable: true,
-      activeExecutionProvider: 'cpu'
+      activeExecutionProvider: 'cpu',
     });
   });
 
@@ -51,46 +61,40 @@ describe('ProjectFormModal.vue', () => {
       embeddingModel: 'm1',
       embeddingBackend: 'onnx',
       maxResponseBytes: 1024,
-      convertValues: () => {}
+      convertValues: () => {},
     },
-    convertValues: () => {}
+    convertValues: () => {},
   });
 
   it('renders in create mode by default', async () => {
-    const wrapper = mount(ProjectFormModal, {
-      props: { project: null }
-    });
+    const wrapper = mountModal(null);
     await flushPromises();
 
-    expect(wrapper.find('.modal-header h3').text()).toBe('Create New Project');
-    expect(wrapper.find('button.btn-success').text()).toBe('Create Project');
+    expect(wrapper.text()).toContain('Create New Project');
+    expect(wrapper.text()).toContain('Create Project');
+    wrapper.unmount();
   });
 
   it('renders in edit mode when project is provided', async () => {
-    const project = createMockProject();
-    const wrapper = mount(ProjectFormModal, {
-      props: { project }
-    });
+    const wrapper = mountModal(createMockProject());
     await flushPromises();
 
-    expect(wrapper.find('.modal-header h3').text()).toBe('Project Settings');
-    expect(wrapper.find('button.btn-success').text()).toBe('Save Changes');
-    
-    const nameInput = wrapper.find('input#project-name').element as HTMLInputElement;
+    expect(wrapper.text()).toContain('Project Settings');
+    expect(wrapper.text()).toContain('Save Changes');
+    const nameInput = wrapper.get('input#project-name').element as HTMLInputElement;
     expect(nameInput.value).toBe('Test Project');
+    wrapper.unmount();
   });
 
   it('shows all three config sections', async () => {
-    const project = createMockProject();
-    const wrapper = mount(ProjectFormModal, {
-      props: { project }
-    });
+    const wrapper = mountModal(createMockProject());
     await flushPromises();
 
-    const sectionHeaders = wrapper.findAll('.section-title h4').map(h => h.text());
+    const sectionHeaders = wrapper.findAll('h4').map((h) => h.text());
     expect(sectionHeaders).toContain('General Information');
     expect(sectionHeaders).toContain('Indexing Configuration');
     expect(sectionHeaders).toContain('Indexing Scope');
+    wrapper.unmount();
   });
 
   it('displays scope include folders and exclude patterns', async () => {
@@ -100,54 +104,46 @@ describe('ProjectFormModal.vue', () => {
         ...createMockProject().config,
         includePaths: ['src', 'lib'] as string[],
         excludePatterns: ['node_modules', '*.log'] as string[],
-      }
+      },
     };
 
-    const wrapper = mount(ProjectFormModal, {
-      props: { project }
-    });
+    const wrapper = mountModal(project);
     await flushPromises();
 
-    const pathItems = wrapper.findAll('.path-item');
-    expect(pathItems.length).toBeGreaterThanOrEqual(4);
+    expect(wrapper.findAll('.path-item').length).toBe(4);
     expect(wrapper.text()).toContain('src');
     expect(wrapper.text()).toContain('node_modules');
+    wrapper.unmount();
   });
 
   it('populates embedding model select in edit mode', async () => {
-    const project = createMockProject();
-    const wrapper = mount(ProjectFormModal, {
-      props: { project }
-    });
+    const wrapper = mountModal(createMockProject());
     await flushPromises();
 
-    const select = wrapper.find('select#embedding-model');
-    expect(select.exists()).toBe(true);
-    
-    const options = select.findAll('option');
-    expect(options.length).toBe(2);
+    const options = wrapper.get('select#embedding-model').findAll('option');
+    expect(options).toHaveLength(2);
     expect(options[0].text()).toContain('Model 1');
     expect(options[1].text()).toContain('Model 2');
+    wrapper.unmount();
   });
 
-  it('closes when cancel button is clicked', async () => {
-    const wrapper = mount(ProjectFormModal, {
-      props: { project: null }
-    });
+  it('emits cancel when cancel button is clicked', async () => {
+    const wrapper = mountModal(null);
     await flushPromises();
 
-    const cancelBtn = wrapper.find('.modal-footer button.btn-secondary');
-    await cancelBtn.trigger('click');
+    const cancelBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Cancel');
+    expect(cancelBtn).toBeTruthy();
+    await cancelBtn!.trigger('click');
     expect(wrapper.emitted('cancel')).toBeTruthy();
+    wrapper.unmount();
   });
 
-  it('closes when overlay is clicked', async () => {
-    const wrapper = mount(ProjectFormModal, {
-      props: { project: null }
-    });
+  it('emits cancel when close button is clicked', async () => {
+    const wrapper = mountModal(null);
     await flushPromises();
 
-    await wrapper.find('.modal-overlay').trigger('click');
+    await wrapper.get('button[aria-label="Close dialog"]').trigger('click');
     expect(wrapper.emitted('cancel')).toBeTruthy();
+    wrapper.unmount();
   });
 });

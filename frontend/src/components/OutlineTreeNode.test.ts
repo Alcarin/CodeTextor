@@ -28,7 +28,7 @@ describe('OutlineTreeNode.vue', () => {
 
     expect(wrapper.text()).toContain('MyClass');
     expect(wrapper.text()).toContain('L1-10');
-    expect(wrapper.find('.node-icon').text()).toBe('🔷'); // Icon for class
+    expect(wrapper.find('.node-icon').exists()).toBe(true);
   });
 
   it('emits toggle event on click', async () => {

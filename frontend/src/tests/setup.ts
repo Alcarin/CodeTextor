@@ -1,4 +1,7 @@
-import { vi } from 'vitest';
+import { enableAutoUnmount } from '@vue/test-utils';
+import { afterEach, vi } from 'vitest';
+
+enableAutoUnmount(afterEach);
 
 /**
  * File: tests/setup.ts
@@ -17,6 +20,15 @@ const originalDateToLocaleString = Date.prototype.toLocaleString;
 Date.prototype.toLocaleString = function(locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
   return originalDateToLocaleString.call(this, locales || 'en-US', options);
 };
+
+// Polyfill ResizeObserver for Reka UI primitives in jsdom
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 // Mock window.wails for the real runtime to not crash
 if (typeof window !== 'undefined') {
