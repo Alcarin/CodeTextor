@@ -143,10 +143,16 @@ type ProjectService struct {
 
 // CreateProjectRequest contains data required to create a new project.
 type CreateProjectRequest struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Slug        string `json:"slug"`
-	RootPath    string `json:"rootPath"`
+	Name               string   `json:"name"`
+	Description        string   `json:"description"`
+	Slug               string   `json:"slug"`
+	RootPath           string   `json:"rootPath"`
+	EmbeddingModel     string   `json:"embeddingModel,omitempty"`
+	ContinuousIndexing bool     `json:"continuousIndexing,omitempty"`
+	IncludePaths       []string `json:"includePaths,omitempty"`
+	ExcludePatterns    []string `json:"excludePatterns,omitempty"`
+	AutoExcludeHidden  *bool    `json:"autoExcludeHidden,omitempty"`
+	UseGitIgnore       *bool    `json:"useGitIgnore,omitempty"`
 }
 
 // UpdateProjectRequest describes mutable fields of a project.
@@ -303,7 +309,27 @@ func (s *ProjectService) CreateProject(req CreateProjectRequest) (*models.Projec
 
 	project := models.NewProject(projectID, req.Name, req.Description)
 	project.Config.RootPath = root
-	project.Config.IncludePaths = []string{"."}
+	
+	// Apply custom configuration if provided
+	if req.EmbeddingModel != "" {
+		project.Config.EmbeddingModel = req.EmbeddingModel
+	}
+	project.Config.ContinuousIndexing = req.ContinuousIndexing
+	if len(req.IncludePaths) > 0 {
+		project.Config.IncludePaths = req.IncludePaths
+	} else {
+		project.Config.IncludePaths = []string{"."}
+	}
+	if len(req.ExcludePatterns) > 0 {
+		project.Config.ExcludePatterns = req.ExcludePatterns
+	}
+	if req.AutoExcludeHidden != nil {
+		project.Config.AutoExcludeHidden = *req.AutoExcludeHidden
+	}
+	if req.UseGitIgnore != nil {
+		project.Config.UseGitIgnore = *req.UseGitIgnore
+	}
+
 	if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
 		return nil, err
 	}

@@ -592,3 +592,38 @@ export namespace models {
 
 }
 
+export namespace services {
+	
+	export class CreateProjectRequest {
+	    name: string;
+	    description: string;
+	    slug: string;
+	    rootPath: string;
+	    embeddingModel?: string;
+	    continuousIndexing?: boolean;
+	    includePaths?: string[];
+	    excludePatterns?: string[];
+	    autoExcludeHidden?: boolean;
+	    useGitIgnore?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CreateProjectRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.slug = source["slug"];
+	        this.rootPath = source["rootPath"];
+	        this.embeddingModel = source["embeddingModel"];
+	        this.continuousIndexing = source["continuousIndexing"];
+	        this.includePaths = source["includePaths"];
+	        this.excludePatterns = source["excludePatterns"];
+	        this.autoExcludeHidden = source["autoExcludeHidden"];
+	        this.useGitIgnore = source["useGitIgnore"];
+	    }
+	}
+
+}
+

@@ -6,7 +6,7 @@
  */
 
 import * as App from '../../wailsjs/go/main/App'
-import { models } from '../../wailsjs/go/models'
+import { models, services } from '../../wailsjs/go/models'
 import type { ONNXRuntimeSettings, ONNXRuntimeTestResult } from '../types'
 
 type ProjectConfigInput = Omit<models.ProjectConfig, 'convertValues'> & {
@@ -69,8 +69,26 @@ export const backend = {
    * @param slug - Optional slug (leave empty to auto-generate from name)
    * @returns Promise resolving to the created project
    */
-  async createProject(name: string, description: string, slug: string = '', rootPath: string): Promise<models.Project> {
-    return safeCall(() => App.CreateProject(name, description, slug, rootPath))
+  async createProject(
+    name: string,
+    description: string,
+    slug: string = '',
+    rootPath: string,
+    config?: Partial<models.ProjectConfig>
+  ): Promise<models.Project> {
+    const request = services.CreateProjectRequest.createFrom({
+      name,
+      description,
+      slug,
+      rootPath,
+      embeddingModel: config?.embeddingModel || '',
+      continuousIndexing: config?.continuousIndexing ?? false,
+      includePaths: config?.includePaths || [],
+      excludePatterns: config?.excludePatterns || [],
+      autoExcludeHidden: config?.autoExcludeHidden ?? true,
+      useGitIgnore: config?.useGitIgnore ?? true
+    })
+    return safeCall(() => App.CreateProject(request))
   },
 
   /**

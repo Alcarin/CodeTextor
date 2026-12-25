@@ -59,8 +59,8 @@ describe('ProjectSelector.vue', () => {
 
   it('lists projects in the dropdown', async () => {
     const projects = [
-      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/p1'), convertValues: () => {} },
-      { id: 'p2', name: 'Project 2', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/p2'), convertValues: () => {} },
+      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, expectedFiles: 0, processedFiles: 0, config: createMockConfig('/p1'), convertValues: () => {} },
+      { id: 'p2', name: 'Project 2', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, expectedFiles: 0, processedFiles: 0, config: createMockConfig('/p2'), convertValues: () => {} },
     ];
     vi.mocked(backend.listProjects).mockResolvedValue(projects);
 
@@ -76,7 +76,7 @@ describe('ProjectSelector.vue', () => {
   });
 
   it('calls setCurrentProject when a project is selected', async () => {
-    const projects = [{ id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/p1'), convertValues: () => {} }];
+    const projects = [{ id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, expectedFiles: 0, processedFiles: 0, config: createMockConfig('/p1'), convertValues: () => {} }];
     vi.mocked(backend.listProjects).mockResolvedValue(projects);
 
     const wrapper = mount(ProjectSelector);

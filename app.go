@@ -80,15 +80,10 @@ func (a *App) Greet(name string) string {
 
 // ==================== Project Management API ====================
 
-// CreateProject creates a new project.
+// CreateProject creates a new project with full configuration.
 // Exposed to frontend as: window.go.main.App.CreateProject
-func (a *App) CreateProject(name, description, slug, rootPath string) (*models.Project, error) {
-	return a.projectService.CreateProject(services.CreateProjectRequest{
-		Name:        name,
-		Description: description,
-		Slug:        slug,
-		RootPath:    rootPath,
-	})
+func (a *App) CreateProject(req services.CreateProjectRequest) (*models.Project, error) {
+	return a.projectService.CreateProject(req)
 }
 
 // GetProject retrieves a project by ID.

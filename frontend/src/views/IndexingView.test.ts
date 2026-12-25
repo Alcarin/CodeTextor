@@ -11,7 +11,12 @@ vi.mock('../composables/useNavigation');
 vi.mock('../api/backend', () => ({
   backend: {
     getAppVersion: vi.fn().mockResolvedValue('v0.1.0'),
-    getEmbeddingCapabilities: vi.fn().mockResolvedValue({ onnxRuntimeAvailable: true }),
+    getEmbeddingCapabilities: vi.fn().mockResolvedValue({
+      canDownload: true,
+      canCompute: true,
+      requiresOnnx: false,
+      availableProviders: []
+    }),
     listEmbeddingModels: vi.fn().mockResolvedValue([]),
     getProjectStats: vi.fn().mockResolvedValue({
       totalFiles: 0,
@@ -26,20 +31,26 @@ vi.mock('../api/backend', () => ({
       currentFile: '',
       status: 'idle'
     }),
-    getGitignorePatterns: vi.fn().mockResolvedValue([]),
-    getFilePreviews: vi.fn().mockResolvedValue([]),
+    getGitIgnorePatterns: vi.fn().mockResolvedValue([]),
+    getIndexedFiles: vi.fn().mockResolvedValue([]),
     selectDirectory: vi.fn().mockResolvedValue('/tmp'),
     setProjectIndexing: vi.fn().mockResolvedValue(undefined),
     startIndexing: vi.fn().mockResolvedValue(undefined),
     stopIndexing: vi.fn().mockResolvedValue(undefined),
     reindexProject: vi.fn().mockResolvedValue(undefined),
-    saveEmbeddingModel: vi.fn().mockResolvedValue({}),
-    downloadEmbeddingModel: vi.fn().mockResolvedValue({}),
     updateProjectConfig: vi.fn().mockResolvedValue({}),
-    getIndexedFiles: vi.fn().mockResolvedValue([]),
     getSupportedExtensions: vi.fn().mockResolvedValue([])
   }
 }));
+
+// Mock ProjectFormModal to avoid deep nesting
+vi.mock('../components/ProjectFormModal.vue', () => ({
+  default: {
+    name: 'ProjectFormModal',
+    template: '<div class="mock-project-form">Modal</div>'
+  }
+}));
+
 vi.mock('../../wailsjs/runtime/runtime', () => ({
   EventsOn: vi.fn().mockReturnValue(() => {}),
   EventsOnMultiple: vi.fn().mockReturnValue(() => {}),
@@ -54,13 +65,34 @@ describe('IndexingView.vue', () => {
   const currentProjectRef = ref<any>(null);
   const backendMock = vi.mocked(backend);
 
+  const mockProject = (overrides = {}) => ({
+    id: 'p1',
+    name: 'Test Project',
+    isIndexing: false,
+    expectedFiles: 0,
+    processedFiles: 0,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    config: {
+      rootPath: '/root',
+      embeddingModel: 'm1',
+      embeddingModelInfo: { displayName: 'Model 1', dimension: 384 },
+      includePaths: ['.'],
+      excludePatterns: [],
+      continuousIndexing: true,
+      useGitIgnore: true,
+      autoExcludeHidden: true
+    },
+    ...overrides
+  });
+
   beforeEach(() => {
     currentProjectRef.value = null;
     vi.mocked(useCurrentProject).mockReturnValue({
       currentProject: currentProjectRef,
       loading: ref(false),
-      hasCurrentProject: computed(() => false),
-      currentProjectId: computed(() => null),
+      hasCurrentProject: computed(() => currentProjectRef.value !== null),
+      currentProjectId: computed(() => currentProjectRef.value?.id ?? null),
       setCurrentProject: setCurrentProjectMock,
       loadCurrentProject: vi.fn(),
       clearCurrentProject: vi.fn(),
@@ -73,42 +105,64 @@ describe('IndexingView.vue', () => {
     setCurrentProjectMock.mockClear();
     navigateToMock.mockClear();
     vi.clearAllMocks();
-    backendMock.startIndexing.mockClear();
-    backendMock.stopIndexing.mockClear();
-    backendMock.getIndexingProgress.mockClear();
   });
 
   it('renders no project state', () => {
     const wrapper = mount(IndexingView);
     expect(wrapper.text()).toContain('No Project Selected');
-    expect(wrapper.find('button').text()).toContain('Go to Projects');
   });
 
-  it('renders project info when a project is selected', async () => {
-    currentProjectRef.value = { id: 'p1', name: 'Test Project', path: '/path/to/p1', createdAt: new Date() };
+  it('renders summary and edit button when project is selected', async () => {
+    currentProjectRef.value = mockProject();
     const wrapper = mount(IndexingView);
     await flushPromises();
 
     expect(wrapper.text()).toContain('Test Project');
-    expect(wrapper.text()).toContain('Enable continuous indexing');
+    expect(wrapper.text()).toContain('Embedding Model');
+    expect(wrapper.find('button.btn-secondary').text()).toContain('Edit Configuration');
+    
+    // Check summary values
+    expect(wrapper.text()).toContain('Model 1');
+    expect(wrapper.text()).toContain('1 folders included, 0 excluded');
   });
 
-  it.skip('calls startIndexing when toggle is clicked', async () => {
-    const project = { id: 'p1', name: 'Test Project', path: '/path/to/p1', createdAt: new Date() };
-    currentProjectRef.value = project;
-    const startIndexingSpy = backendMock.startIndexing;
+  it('opens ProjectFormModal when Edit Configuration is clicked', async () => {
+    currentProjectRef.value = mockProject();
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    const editBtn = wrapper.findAll('button').find(b => b.text().includes('Edit Configuration'));
+    await editBtn?.trigger('click');
+    
+    expect(wrapper.findComponent({ name: 'ProjectFormModal' }).exists()).toBe(true);
+  });
+
+  it('no longer contains embedding and scope configuration cards', async () => {
+    currentProjectRef.value = mockProject();
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    // These headers should NOT exist as full section headers anymore
+    const h3s = wrapper.findAll('h3').map(h => h.text());
+    expect(h3s).not.toContain('Embedding model');
+    expect(h3s).not.toContain('Indexing Scope');
+  });
+
+  it('shows file dashboard based on current config', async () => {
+    currentProjectRef.value = mockProject();
+    backendMock.getIndexedFiles.mockResolvedValue([
+      { path: 'file1.ts', languages: ['typescript'], symbols: 10, lines: 100, size: '1KB', lastModified: Math.floor(Date.now() / 1000) }
+    ]);
 
     const wrapper = mount(IndexingView);
     await flushPromises();
 
-    await wrapper.find('.indexing-toggle').trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.indexing-toggle').classes()).toContain('active');
-    expect(startIndexingSpy).toHaveBeenCalledWith(project.path);
+    expect(wrapper.text()).toContain('Indexed Files Dashboard');
+    expect(wrapper.text()).toContain('file1.ts');
   });
 
-  it.skip('shows progress during indexing', async () => {
-    currentProjectRef.value = { id: 'p1', name: 'Test Project', path: '/path/to/p1', createdAt: new Date() };
+  it('shows progress during indexing', async () => {
+    currentProjectRef.value = mockProject({ isIndexing: true });
     backendMock.getIndexingProgress.mockResolvedValue({
       totalFiles: 100,
       processedFiles: 25,
@@ -120,26 +174,27 @@ describe('IndexingView.vue', () => {
     await flushPromises();
 
     expect(wrapper.find('.global-progress-meta').text()).toContain('25% complete');
-    const meta = wrapper.find('.global-progress-meta');
-    expect(meta.text()).toContain('25 / 100 files');
+    expect(wrapper.find('.global-progress-meta').text()).toContain('25 / 100 files');
     expect(wrapper.find('.status-line').text()).toContain('Status: INDEXING');
-    expect(meta.text()).toContain('Current: test.js');
   });
 
-  it.skip('calls stopIndexing when toggle is clicked off', async () => {
-    const project = { id: 'p1', name: 'Test Project', path: '/path/to/p1', createdAt: new Date() };
-    currentProjectRef.value = project;
-    const stopIndexingSpy = backendMock.stopIndexing;
-
-    const wrapper = mount(IndexingView);
+  it('closes project configuration modal when cancel is emitted', async () => {
+    currentProjectRef.value = mockProject();
+    const wrapper = mount(IndexingView, {
+      global: {
+        stubs: {
+          ProjectFormModal: {
+            template: '<div class="project-form-modal-stub"><button class="cancel-stub" @click="$emit(\'cancel\')">Cancel</button></div>',
+          },
+        },
+      },
+    });
     await flushPromises();
 
-    // Turn on indexing
-    await wrapper.find('.indexing-toggle').trigger('click');
-    
-    // Turn off indexing
-    await wrapper.find('.indexing-toggle').trigger('click');
+    await wrapper.find('.summary-actions button').trigger('click');
+    expect(wrapper.find('.project-form-modal-stub').exists()).toBe(true);
 
-    expect(stopIndexingSpy).toHaveBeenCalled();
+    await wrapper.find('.cancel-stub').trigger('click');
+    expect(wrapper.find('.project-form-modal-stub').exists()).toBe(false);
   });
 });

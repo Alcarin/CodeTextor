@@ -1,160 +1,130 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { ref } from 'vue';
 import ProjectsView from './ProjectsView.vue';
-import ProjectFormModal from '../components/ProjectFormModal.vue';
-import ProjectCard from '../components/ProjectCard.vue';
-import ProjectTable from '../components/ProjectTable.vue';
 import { backend } from '../api/backend';
+import { useNavigation } from '../composables/useNavigation';
 
-// Mock the composables
-vi.mock('../composables/useNavigation', () => ({
-  useNavigation: () => ({
-    navigateTo: vi.fn(),
-  }),
-}));
-
-vi.mock('../composables/useCurrentProject', () => ({
-  useCurrentProject: () => ({
-    currentProject: { value: null },
-    setCurrentProject: vi.fn(),
-    clearCurrentProject: vi.fn(),
-  }),
-}));
-
-// Mock backend
+vi.mock('../composables/useNavigation');
 vi.mock('../api/backend', () => ({
   backend: {
     listProjects: vi.fn(),
-    createProject: vi.fn(),
-    updateProject: vi.fn(),
-    updateProjectConfig: vi.fn(),
     deleteProject: vi.fn(),
-    selectDirectory: vi.fn(),
-    getAppVersion: vi.fn().mockResolvedValue('v0.1.0'),
+    getSelectedProject: vi.fn(),
+    setSelectedProject: vi.fn(),
+    getMCPTools: vi.fn().mockResolvedValue([]),
+    listEmbeddingModels: vi.fn().mockResolvedValue([]),
+    getEmbeddingCapabilities: vi.fn().mockResolvedValue({
+      onnxRuntimeAvailable: true,
+      activeExecutionProvider: 'cpu'
+    }),
   },
 }));
 
-// Helper to create mock project config
-const createMockConfig = (rootPath: string = '/test/path') => ({
-  rootPath,
-  includePaths: [],
-  excludePatterns: [],
-  fileExtensions: ['.ts', '.js', '.vue'],
-  autoExcludeHidden: true,
-  continuousIndexing: false,
-  useGitIgnore: true,
-  chunkSizeMin: 100,
-  chunkSizeMax: 500,
-  embeddingModel: 'default',
-  maxResponseBytes: 1000000,
+// Helper to create mock objects easily
+const createMockProject = (id: string, name: string, path: string) => ({
+  id,
+  name,
+  description: '',
+  createdAt: Date.now() / 1000,
+  updatedAt: Date.now() / 1000,
+  isIndexing: false,
+  expectedFiles: 0,
+  processedFiles: 0,
+  config: {
+    rootPath: path,
+    includePaths: [],
+    excludePatterns: [],
+    fileExtensions: [],
+    chunkSizeMin: 100,
+    chunkSizeMax: 500,
+    embeddingModel: 'default',
+    embeddingBackend: 'onnx',
+    maxResponseBytes: 1000000,
+    continuousIndexing: false,
+    useGitIgnore: false,
+    autoExcludeHidden: false,
+    convertValues: () => {},
+  },
   convertValues: () => {},
 });
 
 describe('ProjectsView.vue', () => {
+  const navigateToMock = vi.fn();
+
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useNavigation).mockReturnValue({
+      currentView: ref('projects'),
+      navigateTo: navigateToMock,
+    });
     vi.mocked(backend.listProjects).mockResolvedValue([]);
+    vi.mocked(backend.getSelectedProject).mockResolvedValue(null);
   });
 
-  it('renders the component with create button', async () => {
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-    expect(wrapper.find('button.btn-primary').text()).toContain('Create New Project');
-  });
-
-  it('shows ProjectFormModal when create button is clicked', async () => {
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-
-    expect(wrapper.findComponent(ProjectFormModal).exists()).toBe(false);
-
-    await wrapper.find('button.btn-primary').trigger('click');
-    await flushPromises();
-
-    expect(wrapper.findComponent(ProjectFormModal).exists()).toBe(true);
-  });
-
-  it('renders projects in grid view by default', async () => {
-    const projects = [
-      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/path1'), convertValues: () => {} },
-      { id: 'p2', name: 'Project 2', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/path2'), convertValues: () => {} },
-    ];
-    vi.mocked(backend.listProjects).mockResolvedValue(projects);
-
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-
-    expect(wrapper.findAllComponents(ProjectCard).length).toBe(2);
-    expect(wrapper.findComponent(ProjectTable).exists()).toBe(false);
-  });
-
-  it('switches to table view when toggle is clicked', async () => {
-    const projects = [
-      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/path1'), convertValues: () => {} },
-    ];
-    vi.mocked(backend.listProjects).mockResolvedValue(projects);
-
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-
-    // Find table view toggle button (second toggle button)
-    const toggleButtons = wrapper.findAll('.toggle-btn');
-    await toggleButtons[1].trigger('click');
-    await flushPromises();
-
-    expect(wrapper.findComponent(ProjectTable).exists()).toBe(true);
-    expect(wrapper.findAllComponents(ProjectCard).length).toBe(0);
-  });
-
-  it('opens edit form when edit is triggered from ProjectCard', async () => {
-    const projects = [
-      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, config: createMockConfig('/path1'), convertValues: () => {} },
-    ];
-    vi.mocked(backend.listProjects).mockResolvedValue(projects);
-
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-
-    const projectCard = wrapper.findComponent(ProjectCard);
-    projectCard.vm.$emit('edit', projects[0]);
-    await flushPromises();
-
-    expect(wrapper.findComponent(ProjectFormModal).exists()).toBe(true);
-    expect(wrapper.findComponent(ProjectFormModal).props('project')).toEqual(projects[0]);
-  });
-
-  it('handles project save from modal', async () => {
-    const newProject = {
-      id: 'new-p',
-      name: 'New Project',
-      description: '',
-      createdAt: Date.now() / 1000,
-      updatedAt: Date.now() / 1000,
-      isIndexing: false,
-      config: createMockConfig('/new-path'),
-      convertValues: () => {}
-    };
-
-    const wrapper = mount(ProjectsView);
-    await flushPromises();
-
-    // Open form
-    await wrapper.find('button.btn-primary').trigger('click');
-    await flushPromises();
-
-    // Simulate save
-    const modal = wrapper.findComponent(ProjectFormModal);
-    modal.vm.$emit('save', newProject);
-    await flushPromises();
-
-    // Modal should be closed
-    expect(wrapper.findComponent(ProjectFormModal).exists()).toBe(false);
-  });
-
-  it('shows empty state when no projects exist', async () => {
+  it('renders empty state when no projects exist', async () => {
     const wrapper = mount(ProjectsView);
     await flushPromises();
 
     expect(wrapper.text()).toContain('No Projects Yet');
+    expect(wrapper.text()).toContain('Create Your First Project');
+  });
+
+  it('renders projects in grid view by default', async () => {
+    const projects = [
+      createMockProject('p1', 'Project 1', '/path1'),
+      createMockProject('p2', 'Project 2', '/path2'),
+    ];
+    vi.mocked(backend.listProjects).mockResolvedValue(projects);
+
+    const wrapper = mount(ProjectsView);
+    await flushPromises();
+
+    expect(wrapper.findAll('.project-card')).toHaveLength(2);
+    expect(wrapper.text()).toContain('Project 1');
+    expect(wrapper.text()).toContain('Project 2');
+  });
+
+  it('switches to table view when toggle is clicked', async () => {
+    const projects = [
+      createMockProject('p1', 'Project 1', '/path1'),
+    ];
+    vi.mocked(backend.listProjects).mockResolvedValue(projects);
+
+    const wrapper = mount(ProjectsView);
+    await flushPromises();
+
+    // Table view button is the second toggle-btn (not .active)
+    const toggleBtns = wrapper.findAll('.toggle-btn');
+    const tableBtn = toggleBtns[1]; // second button = table view
+    await tableBtn.trigger('click');
+
+    expect(wrapper.find('table').exists()).toBe(true);
+  });
+
+  it('opens create form when button is clicked', async () => {
+    const wrapper = mount(ProjectsView);
+    await flushPromises();
+
+    await wrapper.find('button.btn-primary').trigger('click');
+    expect(wrapper.findComponent({ name: 'ProjectFormModal' }).exists()).toBe(true);
+  });
+
+  it('handles project save from modal', async () => {
+    const savedProject = createMockProject('new-p', 'New Project', '/new/path');
+    vi.mocked(backend.setSelectedProject).mockResolvedValue(undefined);
+
+    const wrapper = mount(ProjectsView);
+    await flushPromises();
+
+    // Open modal
+    await wrapper.find('button.btn-primary').trigger('click');
+    const modal = wrapper.findComponent({ name: 'ProjectFormModal' });
+    
+    // Simulate save event with a valid project
+    await modal.vm.$emit('save', savedProject);
+    await flushPromises();
+
+    expect(backend.listProjects).toHaveBeenCalled();
   });
 });

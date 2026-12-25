@@ -15,6 +15,7 @@ import ProjectCard from '../components/ProjectCard.vue';
 import ProjectTable from '../components/ProjectTable.vue';
 import DeleteConfirmModal from '../components/DeleteConfirmModal.vue';
 import ProjectFormModal from '../components/ProjectFormModal.vue';
+import EmbeddingModelsSettings from '../components/EmbeddingModelsSettings.vue';
 import { EventsOn } from '../../wailsjs/runtime/runtime';
 
 // Get composables
@@ -707,6 +708,8 @@ onMounted(() => {
             </button>
           </div>
         </section>
+
+        <EmbeddingModelsSettings />
       </div>
 
       <div class="modal-footer modal-footer-simple">

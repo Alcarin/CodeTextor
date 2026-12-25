@@ -26,7 +26,14 @@ vi.mock('./api/backend', () => ({
       totalRequests: 0,
       averageResponseTime: 0
     }),
-    getMCPTools: vi.fn().mockResolvedValue([])
+    getMCPTools: vi.fn().mockResolvedValue([]),
+    listEmbeddingModels: vi.fn().mockResolvedValue([]),
+    getEmbeddingCapabilities: vi.fn().mockResolvedValue({
+      canDownload: true,
+      canCompute: true,
+      requiresOnnx: false,
+      availableProviders: []
+    })
   }
 }));
 
