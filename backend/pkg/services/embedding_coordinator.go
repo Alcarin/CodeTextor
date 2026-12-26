@@ -219,6 +219,23 @@ func (c *EmbeddingCoordinator) InvalidateModel(modelID string) {
 	}
 }
 
+// UnloadLlamaCppClients closes and evicts all resident llama.cpp sidecar clients.
+// This releases OS file locks on llama-server.exe and its DLLs before a runtime update.
+func (c *EmbeddingCoordinator) UnloadLlamaCppClients() {
+	c.mu.Lock()
+	var victims []embedding.EmbeddingClient
+	for id, entry := range c.clients {
+		if _, ok := entry.client.(*embedding.LlamaCppEmbeddingClient); ok {
+			victims = append(victims, entry.client)
+			delete(c.clients, id)
+		}
+	}
+	c.cond.Broadcast()
+	c.mu.Unlock()
+
+	closeClients(victims)
+}
+
 // CurrentState derives the global FSM state deterministically from active counters.
 func (c *EmbeddingCoordinator) CurrentState() CoordinatorState {
 	c.mu.Lock()

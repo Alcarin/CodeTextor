@@ -16,6 +16,7 @@ vi.mock('../api/backend', () => ({
     listEmbeddingModels: vi.fn().mockResolvedValue([]),
     getEmbeddingCapabilities: vi.fn().mockResolvedValue({
       onnxRuntimeAvailable: true,
+      llamaCppRuntimeAvailable: true,
       activeExecutionProvider: 'cpu'
     }),
   },

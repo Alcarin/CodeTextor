@@ -120,6 +120,7 @@ const selectClass =
       </UiFormField>
       <UiFormField label="Source type">
         <select v-model="form.sourceType" :class="selectClass">
+          <option value="gguf">GGUF (llama.cpp)</option>
           <option value="huggingface">Hugging Face</option>
           <option value="onnx">ONNX</option>
           <option value="custom">Custom</option>

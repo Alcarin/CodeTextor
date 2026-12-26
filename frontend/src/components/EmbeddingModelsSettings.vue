@@ -70,6 +70,7 @@ const saveCustomModel = async (form: CustomModelFormData) => {
       isMultilingual: form.isMultilingual,
       codeQuality: form.codeQuality,
       notes: form.notes.trim(),
+      backend: form.sourceType === 'gguf' ? 'llamacpp' : undefined,
       sourceType: form.sourceType || 'custom',
       sourceUri: form.sourceUri.trim(),
       license: form.license.trim(),

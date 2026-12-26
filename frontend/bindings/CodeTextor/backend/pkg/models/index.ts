@@ -13,6 +13,8 @@ export type {
     FilePreview,
     IndexedFile,
     IndexingProgress,
+    LlamaCppRuntimeSettings,
+    LlamaCppRuntimeTestResult,
     MCPServerConfig,
     MCPServerStatus,
     MCPTool,

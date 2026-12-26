@@ -49,6 +49,13 @@ export function DownloadEmbeddingModel(modelID: string): $CancellablePromise<mod
 }
 
 /**
+ * DownloadLlamaCppRuntime downloads and installs the llama.cpp (llama-server) runtime.
+ */
+export function DownloadLlamaCppRuntime(): $CancellablePromise<void> {
+    return $Call.ByID(1778264429);
+}
+
+/**
  * DownloadONNXRuntime downloads and installs the ONNX Runtime library.
  */
 export function DownloadONNXRuntime(): $CancellablePromise<void> {
@@ -117,6 +124,13 @@ export function GetIndexedFiles(projectID: string): $CancellablePromise<(models$
  */
 export function GetIndexingProgress(projectID: string): $CancellablePromise<models$0.IndexingProgress> {
     return $Call.ByID(218687700, projectID);
+}
+
+/**
+ * GetLlamaCppRuntimeSettings returns the persisted llama.cpp runtime configuration.
+ */
+export function GetLlamaCppRuntimeSettings(): $CancellablePromise<models$0.LlamaCppRuntimeSettings | null> {
+    return $Call.ByID(3642078902);
 }
 
 /**
@@ -309,6 +323,13 @@ export function StopMCPServer(): $CancellablePromise<void> {
 }
 
 /**
+ * TestLlamaCppRuntimePath validates a provided llama-server binary path.
+ */
+export function TestLlamaCppRuntimePath(path: string): $CancellablePromise<models$0.LlamaCppRuntimeTestResult | null> {
+    return $Call.ByID(818728618, path);
+}
+
+/**
  * TestONNXRuntimePath performs a lightweight validation of a provided ONNX path.
  */
 export function TestONNXRuntimePath(path: string): $CancellablePromise<models$0.ONNXRuntimeTestResult | null> {
@@ -320,6 +341,13 @@ export function TestONNXRuntimePath(path: string): $CancellablePromise<models$0.
  */
 export function ToggleMCPTool(name: string): $CancellablePromise<void> {
     return $Call.ByID(4286147813, name);
+}
+
+/**
+ * UpdateLlamaCppRuntimeSettings saves a new llama-server binary path (applied immediately).
+ */
+export function UpdateLlamaCppRuntimeSettings(path: string): $CancellablePromise<models$0.LlamaCppRuntimeSettings | null> {
+    return $Call.ByID(2752219295, path);
 }
 
 /**

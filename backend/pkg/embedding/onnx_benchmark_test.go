@@ -19,6 +19,12 @@ func setupLocalONNXClient(tb testing.TB) *ONNXEmbeddingClient {
 	dllPath := filepath.Join(root, ".tmp", "config", "bin", "onnxruntime.dll")
 	modelPath := filepath.Join(root, ".tmp", "models", "intfloat-multilingual-e5-base", "model.onnx")
 	tokPath := filepath.Join(root, ".tmp", "models", "intfloat-multilingual-e5-base", "tokenizer.json")
+	if envModel := os.Getenv("CODETEXTOR_ONNX_BENCH_MODEL"); envModel != "" {
+		modelPath = envModel
+	}
+	if envTok := os.Getenv("CODETEXTOR_ONNX_BENCH_TOKENIZER"); envTok != "" {
+		tokPath = envTok
+	}
 
 	for _, p := range []string{dllPath, modelPath, tokPath} {
 		if _, err := os.Stat(p); err != nil {

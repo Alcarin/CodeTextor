@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import EmbeddingModelsSettings from '../EmbeddingModelsSettings.vue';
 import { UiButton, UiModal } from '../ui';
+import LlamaCppRuntimeSettingsCard from './LlamaCppRuntimeSettingsCard.vue';
 import McpServerSettingsCard from './McpServerSettingsCard.vue';
 import OnnxRuntimeSettingsCard from './OnnxRuntimeSettingsCard.vue';
 
@@ -22,6 +23,7 @@ const emit = defineEmits<{
     @close="emit('close')"
   >
     <div class="space-y-4">
+      <LlamaCppRuntimeSettingsCard />
       <OnnxRuntimeSettingsCard />
       <McpServerSettingsCard />
       <EmbeddingModelsSettings />

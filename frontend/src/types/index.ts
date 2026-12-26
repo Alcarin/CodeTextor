@@ -31,6 +31,17 @@ export interface ONNXRuntimeTestResult {
   message: string
   error?: string
 }
+export interface LlamaCppRuntimeSettings {
+  binaryPath: string
+  activePath?: string
+  runtimeAvailable: boolean
+  backendHint?: string
+}
+export interface LlamaCppRuntimeTestResult {
+  success: boolean
+  message: string
+  error?: string
+}
 
 // Represents a semantic chunk of code with metadata
 export interface Chunk {

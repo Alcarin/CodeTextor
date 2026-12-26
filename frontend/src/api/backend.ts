@@ -12,6 +12,8 @@ import type {
   Chunk,
   ONNXRuntimeSettings,
   ONNXRuntimeTestResult,
+  LlamaCppRuntimeSettings,
+  LlamaCppRuntimeTestResult,
   OutlineNode,
   SearchResponse,
 } from '../types'
@@ -277,6 +279,18 @@ export const backend = {
   },
   async DownloadONNXRuntime(): Promise<void> {
     return (App as any).DownloadONNXRuntime()
+  },
+  async getLlamaCppRuntimeSettings(): Promise<LlamaCppRuntimeSettings> {
+    return safeCall(() => App.GetLlamaCppRuntimeSettings()) as unknown as LlamaCppRuntimeSettings
+  },
+  async updateLlamaCppRuntimeSettings(path: string): Promise<LlamaCppRuntimeSettings> {
+    return App.UpdateLlamaCppRuntimeSettings(path) as unknown as LlamaCppRuntimeSettings
+  },
+  async testLlamaCppRuntimePath(path: string): Promise<LlamaCppRuntimeTestResult> {
+    return App.TestLlamaCppRuntimePath(path) as unknown as LlamaCppRuntimeTestResult
+  },
+  async downloadLlamaCppRuntime(): Promise<void> {
+    return App.DownloadLlamaCppRuntime()
   },
   async listEmbeddingModels(): Promise<models.EmbeddingModelInfo[]> {
     return safeCall(async () => compactList(await App.ListEmbeddingModels()))

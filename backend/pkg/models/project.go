@@ -135,6 +135,7 @@ type EmbeddingModelInfo struct {
 	MaxSequenceLength    int    `json:"maxSequenceLength,omitempty"`
 	QueryPrefix          string `json:"queryPrefix,omitempty"`
 	PassagePrefix        string `json:"passagePrefix,omitempty"`
+	PoolingType          string `json:"poolingType,omitempty"` // Optional GGUF pooling override: "mean", "cls", "last"
 }
 
 // Clone returns a deep copy of the metadata to avoid sharing pointers.
@@ -232,8 +233,9 @@ type ProjectStats struct {
 
 // EmbeddingCapabilities describes available embedding backends on this machine.
 type EmbeddingCapabilities struct {
-	OnnxRuntimeAvailable    bool   `json:"onnxRuntimeAvailable"`
-	ActiveExecutionProvider string `json:"activeExecutionProvider,omitempty"`
+	OnnxRuntimeAvailable     bool   `json:"onnxRuntimeAvailable"`
+	LlamaCppRuntimeAvailable bool   `json:"llamaCppRuntimeAvailable"`
+	ActiveExecutionProvider  string `json:"activeExecutionProvider,omitempty"`
 }
 
 // ProjectEmbeddingModelUsage summarizes how many chunks were built with a specific model.

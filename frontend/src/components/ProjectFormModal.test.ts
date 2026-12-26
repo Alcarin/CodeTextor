@@ -35,6 +35,7 @@ describe('ProjectFormModal.vue', () => {
     vi.mocked(backend.listEmbeddingModels).mockResolvedValue(mockEmbeddingModels as any);
     vi.mocked(backend.getEmbeddingCapabilities).mockResolvedValue({
       onnxRuntimeAvailable: true,
+      llamaCppRuntimeAvailable: true,
       activeExecutionProvider: 'cpu',
     });
   });

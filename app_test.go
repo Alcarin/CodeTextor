@@ -46,8 +46,12 @@ type MockProjectServiceAPI struct {
 	GetEmbeddingCapabilitiesFunc func() (*models.EmbeddingCapabilities, error)
 	GetONNXRuntimeSettingsFunc   func() (*models.ONNXRuntimeSettings, error)
 	UpdateONNXRuntimeSettingsFunc func(path string) (*models.ONNXRuntimeSettings, error)
-	TestONNXRuntimePathFunc      func(path string) (*models.ONNXRuntimeTestResult, error)
-	DownloadONNXRuntimeFunc      func() error
+	TestONNXRuntimePathFunc           func(path string) (*models.ONNXRuntimeTestResult, error)
+	DownloadONNXRuntimeFunc           func() error
+	GetLlamaCppRuntimeSettingsFunc    func() (*models.LlamaCppRuntimeSettings, error)
+	UpdateLlamaCppRuntimeSettingsFunc func(path string) (*models.LlamaCppRuntimeSettings, error)
+	TestLlamaCppRuntimePathFunc       func(path string) (*models.LlamaCppRuntimeTestResult, error)
+	DownloadLlamaCppRuntimeFunc       func() error
 	SearchFunc                   func(projectID string, query string, k int) (*models.SearchResponse, error)
 	GrepSearchFunc               func(projectID string, query string, isRegex bool, subPath string, limit int) (*models.GrepSearchResponse, error)
 	GetRecentChangesFunc         func(projectID string, limit int) (*models.RecentChangesResponse, error)
@@ -269,6 +273,30 @@ func (m *MockProjectServiceAPI) TestONNXRuntimePath(path string) (*models.ONNXRu
 func (m *MockProjectServiceAPI) DownloadONNXRuntime() error {
 	if m.DownloadONNXRuntimeFunc != nil {
 		return m.DownloadONNXRuntimeFunc()
+	}
+	return nil
+}
+func (m *MockProjectServiceAPI) GetLlamaCppRuntimeSettings() (*models.LlamaCppRuntimeSettings, error) {
+	if m.GetLlamaCppRuntimeSettingsFunc != nil {
+		return m.GetLlamaCppRuntimeSettingsFunc()
+	}
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) UpdateLlamaCppRuntimeSettings(path string) (*models.LlamaCppRuntimeSettings, error) {
+	if m.UpdateLlamaCppRuntimeSettingsFunc != nil {
+		return m.UpdateLlamaCppRuntimeSettingsFunc(path)
+	}
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) TestLlamaCppRuntimePath(path string) (*models.LlamaCppRuntimeTestResult, error) {
+	if m.TestLlamaCppRuntimePathFunc != nil {
+		return m.TestLlamaCppRuntimePathFunc(path)
+	}
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) DownloadLlamaCppRuntime() error {
+	if m.DownloadLlamaCppRuntimeFunc != nil {
+		return m.DownloadLlamaCppRuntimeFunc()
 	}
 	return nil
 }

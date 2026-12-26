@@ -385,6 +385,38 @@ func (a *App) DownloadONNXRuntime() error {
 	return a.projectService.DownloadONNXRuntime()
 }
 
+// GetLlamaCppRuntimeSettings returns the persisted llama.cpp runtime configuration.
+func (a *App) GetLlamaCppRuntimeSettings() (*models.LlamaCppRuntimeSettings, error) {
+	if a.projectService == nil {
+		return nil, fmt.Errorf("application service is still initializing")
+	}
+	return a.projectService.GetLlamaCppRuntimeSettings()
+}
+
+// UpdateLlamaCppRuntimeSettings saves a new llama-server binary path (applied immediately).
+func (a *App) UpdateLlamaCppRuntimeSettings(path string) (*models.LlamaCppRuntimeSettings, error) {
+	if a.projectService == nil {
+		return nil, fmt.Errorf("application service is still initializing")
+	}
+	return a.projectService.UpdateLlamaCppRuntimeSettings(path)
+}
+
+// TestLlamaCppRuntimePath validates a provided llama-server binary path.
+func (a *App) TestLlamaCppRuntimePath(path string) (*models.LlamaCppRuntimeTestResult, error) {
+	if a.projectService == nil {
+		return nil, fmt.Errorf("application service is still initializing")
+	}
+	return a.projectService.TestLlamaCppRuntimePath(path)
+}
+
+// DownloadLlamaCppRuntime downloads and installs the llama.cpp (llama-server) runtime.
+func (a *App) DownloadLlamaCppRuntime() error {
+	if a.projectService == nil {
+		return fmt.Errorf("application service is still initializing")
+	}
+	return a.projectService.DownloadLlamaCppRuntime()
+}
+
 // ListEmbeddingModels returns the embedding model catalog.
 func (a *App) ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error) {
 	if a.projectService == nil {

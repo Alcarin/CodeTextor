@@ -101,6 +101,10 @@ type ProjectServiceAPI interface {
 	UpdateONNXRuntimeSettings(path string) (*models.ONNXRuntimeSettings, error)
 	TestONNXRuntimePath(path string) (*models.ONNXRuntimeTestResult, error)
 	DownloadONNXRuntime() error
+	GetLlamaCppRuntimeSettings() (*models.LlamaCppRuntimeSettings, error)
+	UpdateLlamaCppRuntimeSettings(path string) (*models.LlamaCppRuntimeSettings, error)
+	TestLlamaCppRuntimePath(path string) (*models.LlamaCppRuntimeTestResult, error)
+	DownloadLlamaCppRuntime() error
 	Search(projectID string, query string, k int) (*models.SearchResponse, error)
 	GrepSearch(projectID string, query string, isRegex bool, subPath string, limit int) (*models.GrepSearchResponse, error)
 	GetRecentChanges(projectID string, limit int) (*models.RecentChangesResponse, error)
@@ -128,9 +132,10 @@ type ProjectService struct {
 	eventEmitter      func(string, interface{})
 	modelDownloader   *embedding.Downloader
 	coordinator       *EmbeddingCoordinator
-	enableONNXRuntime bool
-	onnxRuntimePath   string
-	activeONNXPath    string
+	enableONNXRuntime   bool
+	onnxRuntimePath     string
+	activeONNXPath      string
+	llamaCppRuntimePath string
 	linkerService     *LinkerService
 	queryCache        *queryEmbeddingCache
 	extensionsCache   []string
@@ -199,6 +204,14 @@ func NewProjectService(ctx context.Context, emitters ...func(string, interface{}
 	embedding.ConfigureSharedLibraryPath(service.onnxRuntimePath)
 	service.enableONNXRuntime = detectONNXRuntimeAvailability()
 	service.activeONNXPath = embedding.ActiveSharedLibraryPath()
+
+	// Load persisted llama.cpp runtime binary override (if configured).
+	if path, ok, err := configStore.GetValue(llamaCppRuntimePathKey); err == nil && ok {
+		service.llamaCppRuntimePath = strings.TrimSpace(path)
+	} else if err != nil {
+		log.Printf("Warning: failed to read llama.cpp runtime path: %v", err)
+	}
+	embedding.ConfigureLlamaServerPath(service.llamaCppRuntimePath)
 
 	service.coordinator = NewEmbeddingCoordinator(service.createEmbeddingClient)
 	service.coordinator.StartCleaner()
@@ -816,6 +829,10 @@ func (s *ProjectService) validateEmbeddingReady(project *models.Project) error {
 		if !s.enableONNXRuntime {
 			return fmt.Errorf("ONNX Runtime not detected: set the shared library path in Settings → Projects and restart CodeTextor to enable %s", meta.ID)
 		}
+	case "llamacpp":
+		if !embedding.IsLlamaServerAvailable() {
+			return fmt.Errorf("llama.cpp runtime (llama-server) not detected: download the llama.cpp runtime to enable %s", meta.ID)
+		}
 	default:
 		return fmt.Errorf("embedding backend %s is not supported", meta.Backend)
 	}
@@ -1083,6 +1100,12 @@ func (s *ProjectService) createEmbeddingClient(meta *models.EmbeddingModelInfo) 
 		}
 		log.Printf("EmbeddingCoordinator: Initializing NEW ONNX client for %s", meta.ID)
 		return embedding.NewONNXEmbeddingClient(meta)
+	case "llamacpp":
+		if !embedding.IsLlamaServerAvailable() {
+			return nil, fmt.Errorf("llama.cpp runtime (llama-server) not detected: download the llama.cpp runtime to enable %s", meta.ID)
+		}
+		log.Printf("EmbeddingCoordinator: Initializing NEW llama.cpp sidecar client for %s", meta.ID)
+		return embedding.NewLlamaCppEmbeddingClient(meta)
 	default:
 		return nil, fmt.Errorf("embedding backend %s is not supported", meta.Backend)
 	}
@@ -1103,11 +1126,11 @@ func (s *ProjectService) acquireEmbeddingClient(ctx context.Context, project *mo
 		return nil, nil, fmt.Errorf("project %s missing embedding model", project.ID)
 	}
 
-	if strings.EqualFold(meta.Backend, "onnx") &&
+	if (strings.EqualFold(meta.Backend, "onnx") || strings.EqualFold(meta.Backend, "llamacpp")) &&
 		(strings.TrimSpace(meta.LocalPath) == "" || !strings.EqualFold(meta.DownloadStatus, "ready")) {
 		updated, err := s.DownloadEmbeddingModel(meta.ID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to download ONNX model %s: %w", meta.ID, err)
+			return nil, nil, fmt.Errorf("failed to download %s model %s: %w", meta.Backend, meta.ID, err)
 		}
 		meta = updated.Clone()
 		project.Config.EmbeddingModelInfo = meta.Clone()
@@ -1470,8 +1493,9 @@ func (s *ProjectService) fillSvnChanges(root string, res *models.RecentChangesRe
 // GetEmbeddingCapabilities reports which embedding backends are currently available.
 func (s *ProjectService) GetEmbeddingCapabilities() (*models.EmbeddingCapabilities, error) {
 	return &models.EmbeddingCapabilities{
-		OnnxRuntimeAvailable:    s.enableONNXRuntime,
-		ActiveExecutionProvider: embedding.GetActiveExecutionProvider(),
+		OnnxRuntimeAvailable:     s.enableONNXRuntime,
+		LlamaCppRuntimeAvailable: embedding.IsLlamaServerAvailable(),
+		ActiveExecutionProvider:  embedding.GetActiveExecutionProvider(),
 	}, nil
 }
 

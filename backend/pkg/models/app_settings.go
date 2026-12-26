@@ -21,3 +21,18 @@ type ONNXRuntimeTestResult struct {
 	Message string `json:"message"`
 	Error   string `json:"error,omitempty"`
 }
+
+// LlamaCppRuntimeSettings describes the runtime configuration persisted for llama.cpp (llama-server).
+type LlamaCppRuntimeSettings struct {
+	BinaryPath       string `json:"binaryPath"`
+	ActivePath       string `json:"activePath,omitempty"`
+	RuntimeAvailable bool   `json:"runtimeAvailable"`
+	BackendHint      string `json:"backendHint,omitempty"` // e.g., "Vulkan (GPU + CPU fallback)" or "Metal (GPU + CPU fallback)"
+}
+
+// LlamaCppRuntimeTestResult captures validation of a user-provided llama-server binary path.
+type LlamaCppRuntimeTestResult struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+	Error   string `json:"error,omitempty"`
+}

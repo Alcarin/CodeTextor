@@ -91,8 +91,15 @@ vi.mock('@wailsio/runtime', () => ({
     Emit: vi.fn(),
   },
   Call: {
-    ByID: vi.fn(),
-    ByName: vi.fn(),
+    ByID: vi.fn().mockResolvedValue(undefined),
+    ByName: vi.fn().mockResolvedValue(undefined),
+  },
+  Create: {
+    Any: (v: unknown) => v,
+    Array: (fn: (v: unknown) => unknown) => (arr: unknown) => Array.isArray(arr) ? arr.map(fn) : [],
+    Map: (_k: unknown, fn: (v: unknown) => unknown) => (obj: unknown) => obj && typeof obj === 'object' ? Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, fn(v)])) : {},
+    Nullable: (fn: (v: unknown) => unknown) => (v: unknown) => (v == null ? null : fn(v)),
+    ByteSlice: (v: unknown) => v,
   },
   Window: {
     Reload: vi.fn(),

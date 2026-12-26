@@ -86,6 +86,7 @@ export interface Chunk {
  */
 export interface EmbeddingCapabilities {
     "onnxRuntimeAvailable": boolean;
+    "llamaCppRuntimeAvailable": boolean;
     "activeExecutionProvider"?: string;
 }
 
@@ -134,6 +135,11 @@ export interface EmbeddingModelInfo {
     "maxSequenceLength"?: number;
     "queryPrefix"?: string;
     "passagePrefix"?: string;
+
+    /**
+     * Optional GGUF pooling override: "mean", "cls", "last"
+     */
+    "poolingType"?: string;
 }
 
 /**
@@ -218,6 +224,29 @@ export enum IndexingStatus {
      */
     IndexingStatusError = "error",
 };
+
+/**
+ * LlamaCppRuntimeSettings describes the runtime configuration persisted for llama.cpp (llama-server).
+ */
+export interface LlamaCppRuntimeSettings {
+    "binaryPath": string;
+    "activePath"?: string;
+    "runtimeAvailable": boolean;
+
+    /**
+     * e.g., "Vulkan (GPU + CPU fallback)" or "Metal (GPU + CPU fallback)"
+     */
+    "backendHint"?: string;
+}
+
+/**
+ * LlamaCppRuntimeTestResult captures validation of a user-provided llama-server binary path.
+ */
+export interface LlamaCppRuntimeTestResult {
+    "success": boolean;
+    "message": string;
+    "error"?: string;
+}
 
 /**
  * MCPServerConfig stores runtime configuration for the MCP server.
