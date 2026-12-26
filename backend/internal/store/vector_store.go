@@ -1018,6 +1018,12 @@ func (s *VectorStore) RemoveDirectoryAndArtifacts(dirPath string) (int64, error)
 		return 0, err
 	}
 
+	if removedCount > 0 {
+		if err := s.maybeCompact(); err != nil {
+			log.Printf("[VectorStore] Warning: compaction after removing directory %s failed: %v", normalized, err)
+		}
+	}
+
 	return removedCount, nil
 }
 
@@ -1470,6 +1476,9 @@ func (s *VectorStore) ResetProjectData() error {
 
 	// Always clear cache after a successful reset to prevent stale FK references.
 	s.ResetCache()
+	if err := s.Compact(); err != nil {
+		log.Printf("[VectorStore] Warning: compaction after project reset failed: %v", err)
+	}
 	log.Printf("[VectorStore] Project data reset successfully, cache cleared.")
 
 	return nil
