@@ -37,6 +37,7 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
 
   const continuousIndexing = ref(false);
   const selectedEmbeddingModelId = ref('');
+  const initialEmbeddingModelId = ref('');
   const includePaths = ref<string[]>(['.']);
   const excludePatterns = ref<string[]>([...DEFAULT_EXCLUDES]);
   const autoExcludeHidden = ref(true);
@@ -47,6 +48,12 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
   const isLoadingModels = ref(false);
 
   const isEditMode = computed(() => projectRef.value !== null && projectRef.value !== undefined);
+  const hasEmbeddingModelChanged = computed(
+    () =>
+      isEditMode.value &&
+      Boolean(initialEmbeddingModelId.value) &&
+      selectedEmbeddingModelId.value !== initialEmbeddingModelId.value
+  );
 
   watch(projectName, (newName) => {
     if (!isEditMode.value) {
@@ -64,6 +71,7 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
         projectRootFolder.value = newProject.config?.rootPath || '';
         continuousIndexing.value = newProject.config?.continuousIndexing ?? false;
         selectedEmbeddingModelId.value = newProject.config?.embeddingModel || '';
+        initialEmbeddingModelId.value = newProject.config?.embeddingModel || '';
         includePaths.value = [...(newProject.config?.includePaths || ['.'])];
         excludePatterns.value = [...(newProject.config?.excludePatterns || DEFAULT_EXCLUDES)];
         autoExcludeHidden.value = newProject.config?.autoExcludeHidden ?? true;
@@ -75,6 +83,7 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
         projectRootFolder.value = '';
         continuousIndexing.value = false;
         selectedEmbeddingModelId.value = '';
+        initialEmbeddingModelId.value = '';
         includePaths.value = ['.'];
         excludePatterns.value = [...DEFAULT_EXCLUDES];
         autoExcludeHidden.value = true;
@@ -216,6 +225,8 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
     isSaving,
     continuousIndexing,
     selectedEmbeddingModelId,
+    initialEmbeddingModelId,
+    hasEmbeddingModelChanged,
     includePaths,
     excludePatterns,
     autoExcludeHidden,

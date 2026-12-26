@@ -15,6 +15,7 @@ vi.mock('../api/backend', () => ({
     createProject: vi.fn(),
     updateProject: vi.fn(),
     updateProjectConfig: vi.fn(),
+    reindexProject: vi.fn(),
     selectDirectory: vi.fn(),
   },
 }));
@@ -201,5 +202,124 @@ describe('ProjectFormView.vue', () => {
     await addInput.trigger('keydown.enter');
     expect(wrapper.text()).toContain('*.tmp');
     expect(wrapper.text()).toContain('.env.*');
+  });
+
+  it('saves immediately without confirmation or reindex when embedding model is unchanged', async () => {
+    const project = createMockProject();
+    projectFormTargetRef.value = project;
+    vi.mocked(backend.updateProject).mockResolvedValue(project as any);
+    vi.mocked(backend.updateProjectConfig).mockResolvedValue(project as any);
+
+    const wrapper = mount(ProjectFormView);
+    await flushPromises();
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Changes'));
+    expect(saveBtn).toBeDefined();
+    await saveBtn!.trigger('click');
+    await flushPromises();
+
+    expect(backend.updateProject).toHaveBeenCalled();
+    expect(backend.updateProjectConfig).toHaveBeenCalled();
+    expect(backend.reindexProject).not.toHaveBeenCalled();
+    expect(navigateToMock).toHaveBeenCalledWith('projects');
+  });
+
+  it('shows confirmation modal on model change and triggers reindex only when confirmed', async () => {
+    const project = createMockProject();
+    projectFormTargetRef.value = project;
+    projectFormReturnViewRef.value = 'projects';
+    vi.mocked(useCurrentProject).mockReturnValue({
+      currentProject: ref(project as any),
+      loading: ref(false),
+      hasCurrentProject: computed(() => true),
+      currentProjectId: computed(() => project.id),
+      loadCurrentProject: vi.fn(),
+      setCurrentProject: setCurrentProjectMock,
+      clearCurrentProject: vi.fn(),
+      refreshCurrentProject: vi.fn(),
+    });
+    vi.mocked(backend.updateProject).mockResolvedValue(project as any);
+    vi.mocked(backend.updateProjectConfig).mockResolvedValue({
+      ...project,
+      config: { ...project.config, embeddingModel: 'm2' },
+    } as any);
+    vi.mocked(backend.reindexProject).mockResolvedValue(undefined);
+
+    const wrapper = mount(ProjectFormView, { attachTo: document.body });
+    await flushPromises();
+
+    // Select a different embedding model (m2)
+    await wrapper.get('#embedding-model').trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+    const option = Array.from(document.body.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes('Model 2')
+    ) as HTMLElement | undefined;
+    expect(option).toBeDefined();
+    option!.click();
+    await flushPromises();
+
+    // Click Save Changes -> modal opens, nothing saved yet
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Changes'));
+    await saveBtn!.trigger('click');
+    await flushPromises();
+
+    expect(document.body.textContent).toContain('Change Embedding Model?');
+    expect(document.body.textContent).toContain('Model 1');
+    expect(document.body.textContent).toContain('Model 2');
+    expect(backend.updateProjectConfig).not.toHaveBeenCalled();
+    expect(backend.reindexProject).not.toHaveBeenCalled();
+
+    // Confirm & Reindex -> saves project, calls reindexProject, navigates to indexing
+    const confirmBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Confirm & Reindex')
+    ) as HTMLButtonElement | undefined;
+    expect(confirmBtn).toBeDefined();
+    confirmBtn!.click();
+    await flushPromises();
+
+    expect(backend.updateProject).toHaveBeenCalledWith('p1', 'Test Project', 'Desc');
+    expect(backend.updateProjectConfig).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ embeddingModel: 'm2' })
+    );
+    expect(backend.reindexProject).toHaveBeenCalledWith('p1');
+    expect(navigateToMock).toHaveBeenCalledWith('indexing');
+
+    wrapper.unmount();
+  });
+
+  it('closes confirmation modal without saving or reindexing when canceled', async () => {
+    const project = createMockProject();
+    projectFormTargetRef.value = project;
+
+    const wrapper = mount(ProjectFormView, { attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get('#embedding-model').trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+    const option = Array.from(document.body.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes('Model 2')
+    ) as HTMLElement | undefined;
+    option!.click();
+    await flushPromises();
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('Save Changes'));
+    await saveBtn!.trigger('click');
+    await flushPromises();
+
+    expect(document.body.textContent).toContain('Change Embedding Model?');
+
+    const cancelButtons = Array.from(document.body.querySelectorAll('[role="dialog"] button')).filter(
+      (b) => b.textContent?.trim() === 'Cancel'
+    ) as HTMLButtonElement[];
+    expect(cancelButtons.length).toBeGreaterThan(0);
+    cancelButtons[0].click();
+    await flushPromises();
+
+    expect(document.body.textContent).not.toContain('Change Embedding Model?');
+    expect(backend.updateProjectConfig).not.toHaveBeenCalled();
+    expect(backend.reindexProject).not.toHaveBeenCalled();
+
+    wrapper.unmount();
   });
 });

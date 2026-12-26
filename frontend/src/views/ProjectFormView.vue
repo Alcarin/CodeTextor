@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
 import { toast } from 'vue-sonner';
+import { backend } from '../api/backend';
 import ProjectBasicFields from '../components/projects/ProjectBasicFields.vue';
 import ProjectIndexingFields from '../components/projects/ProjectIndexingFields.vue';
-import { UiButton } from '../components/ui';
+import { UiButton, UiConfirmDialog } from '../components/ui';
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
 import { useProjectForm } from '../composables/useProjectForm';
@@ -18,6 +20,8 @@ const {
   isSaving,
   continuousIndexing,
   selectedEmbeddingModelId,
+  initialEmbeddingModelId,
+  hasEmbeddingModelChanged,
   includePaths,
   excludePatterns,
   autoExcludeHidden,
@@ -33,21 +37,60 @@ const {
   saveProject,
 } = useProjectForm(projectFormTarget);
 
+const isModelChangeConfirmOpen = ref(false);
+const isReindexingAfterSave = ref(false);
+
+const resolveModelName = (modelId: string) => {
+  const model = embeddingModels.value.find((m) => m.id === modelId);
+  return model?.displayName || modelId;
+};
+
+const modelChangeDescription = computed(() => {
+  const previous = resolveModelName(initialEmbeddingModelId.value);
+  const next = resolveModelName(selectedEmbeddingModelId.value);
+  return `Changing the embedding model from "${previous}" to "${next}" requires reindexing the entire project. Existing chunks, embeddings, and symbols will be cleared and rebuilt automatically.`;
+});
+
 function handleCancel() {
   const target = projectFormReturnView.value;
   projectFormTarget.value = null;
   navigateTo(target === 'project-form' ? 'projects' : target);
 }
 
-async function handleSubmit() {
+async function performSave(triggerReindex: boolean) {
   const editing = isEditMode.value;
   const saved = await saveProject();
   if (!saved) return;
 
   if (editing) {
-    if (currentProject.value?.id === saved.id) {
+    const isCurrent = currentProject.value?.id === saved.id;
+    if (isCurrent) {
       await setCurrentProject(saved);
     }
+
+    if (triggerReindex) {
+      isReindexingAfterSave.value = true;
+      try {
+        await backend.reindexProject(saved.id);
+        toast.success(`Updated "${saved.name}" — reindexing started`);
+      } catch (error) {
+        console.error('Failed to reindex project after model change:', error);
+        toast.error(
+          `Updated "${saved.name}", but failed to start reindexing: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      } finally {
+        isReindexingAfterSave.value = false;
+      }
+
+      isModelChangeConfirmOpen.value = false;
+      const target = isCurrent ? 'indexing' : projectFormReturnView.value;
+      projectFormTarget.value = null;
+      navigateTo(target === 'project-form' ? 'projects' : target);
+      return;
+    }
+
     toast.success(`Updated "${saved.name}"`);
     const target = projectFormReturnView.value;
     projectFormTarget.value = null;
@@ -58,6 +101,18 @@ async function handleSubmit() {
     projectFormTarget.value = null;
     navigateTo('indexing');
   }
+}
+
+async function handleSubmit() {
+  if (hasEmbeddingModelChanged.value) {
+    isModelChangeConfirmOpen.value = true;
+    return;
+  }
+  await performSave(false);
+}
+
+async function handleConfirmModelChange() {
+  await performSave(true);
 }
 </script>
 
@@ -119,5 +174,17 @@ async function handleSubmit() {
         @remove-exclude="removeExcludePattern"
       />
     </div>
+
+    <UiConfirmDialog
+      :open="isModelChangeConfirmOpen"
+      title="Change Embedding Model?"
+      :description="modelChangeDescription"
+      confirm-label="Confirm & Reindex"
+      cancel-label="Cancel"
+      variant="danger"
+      :loading="isSaving || isReindexingAfterSave"
+      @confirm="handleConfirmModelChange"
+      @cancel="isModelChangeConfirmOpen = false"
+    />
   </div>
 </template>
