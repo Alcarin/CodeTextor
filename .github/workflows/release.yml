@@ -66,7 +66,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev rpm upx-ucl
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev rpm upx-ucl
 
       - name: Install Dependencies (Windows)
         if: matrix.os == 'windows-latest'
@@ -84,7 +84,13 @@ jobs:
         run: |
           VERSION=${{ github.ref_name }}
           LDFLAGS="-X 'CodeTextor/backend/pkg/config.Version=$VERSION'"
-          wails3 build GOOS=linux ARCH=amd64 CGO_ENABLED=1 EXTRA_LDFLAGS="$LDFLAGS" OUTPUT="build/bin/CodeTextor-$VERSION-${{ matrix.tag }}"
+          OUT="build/bin/CodeTextor-$VERSION-${{ matrix.tag }}"
+          wails3 build GOOS=linux ARCH=amd64 CGO_ENABLED=1 EXTRA_LDFLAGS="$LDFLAGS" OUTPUT="$OUT"
+          cp "$OUT" "${OUT}-upx"
+          if ! upx --best "${OUT}-upx"; then
+            echo "::warning::UPX compression failed on Linux; removing -upx artifact"
+            rm -f "${OUT}-upx"
+          fi
         shell: bash
 
       - name: Build Wails App (Windows)
@@ -92,10 +98,16 @@ jobs:
         run: |
           VERSION=${{ github.ref_name }}
           LDFLAGS="-X 'CodeTextor/backend/pkg/config.Version=$VERSION'"
-          # Build portable binary
-          wails3 build GOOS=windows ARCH=amd64 CGO_ENABLED=1 EXTRA_LDFLAGS="$LDFLAGS" OUTPUT="build/bin/CodeTextor-$VERSION-${{ matrix.tag }}.exe"
-          # Build NSIS installer
-          wails3 task windows:package ARCH=amd64
+          # Build portable binary + NSIS installer in a single pass with VERSION injected
+          wails3 task windows:package ARCH=amd64 EXTRA_LDFLAGS="$LDFLAGS"
+          OUT="build/bin/CodeTextor-$VERSION-${{ matrix.tag }}"
+          cp "build/bin/CodeTextor.exe" "${OUT}.exe"
+          cp "build/bin/CodeTextor.exe" "${OUT}-upx.exe"
+          rm -f "build/bin/CodeTextor.exe"
+          if ! upx --best "${OUT}-upx.exe"; then
+            echo "::warning::UPX compression failed on Windows; removing -upx artifact"
+            rm -f "${OUT}-upx.exe"
+          fi
         shell: bash
 
       - name: Build Wails App (macOS)
@@ -112,11 +124,31 @@ jobs:
         run: |
           VERSION=${{ github.ref_name }}
           cd build/bin
-          zip -r CodeTextor-$VERSION-${{ matrix.tag }}.zip CodeTextor.app
-          rm -rf CodeTextor.app
+          zip -r "CodeTextor-$VERSION-${{ matrix.tag }}.zip" CodeTextor.app
+          cp -R CodeTextor.app CodeTextor-upx.app
+          if upx --best --force-macos "CodeTextor-upx.app/Contents/MacOS/CodeTextor"; then
+            xattr -cr CodeTextor-upx.app
+            codesign --force --deep --sign - CodeTextor-upx.app
+            zip -r "CodeTextor-$VERSION-${{ matrix.tag }}-upx.zip" CodeTextor-upx.app
+          else
+            echo "::warning::UPX compression failed on macOS (${{ matrix.tag }}); skipping -upx artifact"
+          fi
+          rm -rf CodeTextor.app CodeTextor-upx.app
         shell: bash
 
+      - name: Upload Build Artifacts (Manual Run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeTextor-${{ matrix.tag }}
+          path: |
+            build/bin/CodeTextor-*
+            build/bin/*.exe
+            build/bin/*.deb
+            build/bin/*.rpm
+
       - name: Create Release and Upload Artifacts
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: |
