@@ -128,7 +128,8 @@ onUnmounted(() => {
         @close-mobile="mobileMenuOpen = false"
       />
 
-      <main class="app-main min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <!-- Right margin keeps the vertical scrollbar clear of the frameless window resize edge on Windows -->
+      <main class="app-main mr-2 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         <component :is="currentComponent" />
       </main>
     </div>

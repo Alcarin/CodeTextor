@@ -107,6 +107,7 @@ describe('App.vue', () => {
     expect(wrapper.find('.app-nav').exists()).toBe(true);
     expect(wrapper.find('.app-sidebar').exists()).toBe(true);
     expect(wrapper.find('.app-main').exists()).toBe(true);
+    expect(wrapper.find('.app-main').classes()).toContain('mr-2');
     expect(wrapper.find('.app-footer').exists()).toBe(true);
     expect(wrapper.text()).toContain('CodeTextor');
   });

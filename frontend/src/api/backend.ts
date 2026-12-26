@@ -455,6 +455,39 @@ export const backend = {
     return App.ToggleMCPTool(name)
   },
 
+  async installAntigravityPlugin(projectId: string): Promise<models.AntigravityPluginInstallResult> {
+    const res = await App.InstallAntigravityPlugin(projectId)
+    if (!res) throw new Error('Empty response from InstallAntigravityPlugin')
+    return res
+  },
+
+  async installWorkspaceSkill(projectId: string, client: 'claude' | 'agents'): Promise<models.AntigravityPluginInstallResult> {
+    const res = await App.InstallWorkspaceSkill(projectId, client)
+    if (!res) throw new Error('Empty response from InstallWorkspaceSkill')
+    return res
+  },
+
+  async installProjectMCPConfig(
+    projectId: string,
+    client: 'claude' | 'gemini' | 'cursor' | 'vscode' | 'codex'
+  ): Promise<models.AntigravityPluginInstallResult> {
+    const res = await App.InstallProjectMCPConfig(projectId, client)
+    if (!res) throw new Error('Empty response from InstallProjectMCPConfig')
+    return res
+  },
+
+  async getAntigravityPluginStatus(projectId: string): Promise<models.PluginInstallStatus> {
+    const res = await App.GetAntigravityPluginStatus(projectId)
+    if (!res) throw new Error('Empty response from GetAntigravityPluginStatus')
+    return res
+  },
+
+  async getWorkspaceSkillStatus(projectId: string, client: 'claude' | 'agents'): Promise<models.PluginInstallStatus> {
+    const res = await App.GetWorkspaceSkillStatus(projectId, client)
+    if (!res) throw new Error('Empty response from GetWorkspaceSkillStatus')
+    return res
+  },
+
   /**
    * Retrieves the current application version from the backend.
    * @returns Promise resolving to the version string

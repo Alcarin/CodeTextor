@@ -71,6 +71,13 @@ export function GetAllProjectsStats(): $CancellablePromise<models$0.ProjectStats
 }
 
 /**
+ * GetAntigravityPluginStatus returns installation and version status for the project's Antigravity plugin.
+ */
+export function GetAntigravityPluginStatus(projectID: string): $CancellablePromise<models$0.PluginInstallStatus | null> {
+    return $Call.ByID(3756425954, projectID);
+}
+
+/**
  * GetAppVersion returns the current application version.
  */
 export function GetAppVersion(): $CancellablePromise<string> {
@@ -228,10 +235,41 @@ export function GetTopSymbolsPage(projectID: string, scope: string, offset: numb
 }
 
 /**
+ * GetWorkspaceSkillStatus returns installation and version status for a standalone SKILL.md.
+ */
+export function GetWorkspaceSkillStatus(projectID: string, client: string): $CancellablePromise<models$0.PluginInstallStatus | null> {
+    return $Call.ByID(3362963227, projectID, client);
+}
+
+/**
  * Greet returns a greeting for the given name
  */
 export function Greet(name: string): $CancellablePromise<string> {
     return $Call.ByID(2659711170, name);
+}
+
+/**
+ * InstallAntigravityPlugin creates or updates a workspace-scoped Antigravity plugin
+ * (.agents/plugins/codetextor-<slug>/) in the specified project root.
+ */
+export function InstallAntigravityPlugin(projectID: string): $CancellablePromise<models$0.AntigravityPluginInstallResult | null> {
+    return $Call.ByID(444970497, projectID);
+}
+
+/**
+ * InstallProjectMCPConfig safely merges the project's CodeTextor HTTP MCP endpoint
+ * into the client's workspace config file without overwriting existing entries.
+ */
+export function InstallProjectMCPConfig(projectID: string, client: string): $CancellablePromise<models$0.AntigravityPluginInstallResult | null> {
+    return $Call.ByID(3202441913, projectID, client);
+}
+
+/**
+ * InstallWorkspaceSkill writes a standalone, Git-safe CodeTextor SKILL.md into the
+ * project root for the given client ("claude" or "agents").
+ */
+export function InstallWorkspaceSkill(projectID: string, client: string): $CancellablePromise<models$0.AntigravityPluginInstallResult | null> {
+    return $Call.ByID(2032535478, projectID, client);
 }
 
 /**

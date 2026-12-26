@@ -365,6 +365,84 @@ func (a *App) ToggleMCPTool(name string) error {
 	return a.mcpManager.ToggleTool(name)
 }
 
+// InstallAntigravityPlugin creates or updates a workspace-scoped Antigravity plugin
+// (.agents/plugins/codetextor-<slug>/) in the specified project root.
+func (a *App) InstallAntigravityPlugin(projectID string) (*models.AntigravityPluginInstallResult, error) {
+	if a.mcpManager == nil {
+		return nil, fmt.Errorf("mcp manager not initialized")
+	}
+	if a.projectService == nil {
+		return nil, fmt.Errorf("project service not initialized")
+	}
+	project, err := a.projectService.GetProject(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project %s: %w", projectID, err)
+	}
+	return a.mcpManager.InstallAntigravityPlugin(project)
+}
+
+// InstallWorkspaceSkill writes a standalone, Git-safe CodeTextor SKILL.md into the
+// project root for the given client ("claude" or "agents").
+func (a *App) InstallWorkspaceSkill(projectID string, client string) (*models.AntigravityPluginInstallResult, error) {
+	if a.mcpManager == nil {
+		return nil, fmt.Errorf("mcp manager not initialized")
+	}
+	if a.projectService == nil {
+		return nil, fmt.Errorf("project service not initialized")
+	}
+	project, err := a.projectService.GetProject(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project %s: %w", projectID, err)
+	}
+	return a.mcpManager.InstallWorkspaceSkill(project, client)
+}
+
+// InstallProjectMCPConfig safely merges the project's CodeTextor HTTP MCP endpoint
+// into the client's workspace config file without overwriting existing entries.
+func (a *App) InstallProjectMCPConfig(projectID string, client string) (*models.AntigravityPluginInstallResult, error) {
+	if a.mcpManager == nil {
+		return nil, fmt.Errorf("mcp manager not initialized")
+	}
+	if a.projectService == nil {
+		return nil, fmt.Errorf("project service not initialized")
+	}
+	project, err := a.projectService.GetProject(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project %s: %w", projectID, err)
+	}
+	return a.mcpManager.InstallProjectMCPConfig(project, client)
+}
+
+// GetAntigravityPluginStatus returns installation and version status for the project's Antigravity plugin.
+func (a *App) GetAntigravityPluginStatus(projectID string) (*models.PluginInstallStatus, error) {
+	if a.mcpManager == nil {
+		return nil, fmt.Errorf("mcp manager not initialized")
+	}
+	if a.projectService == nil {
+		return nil, fmt.Errorf("project service not initialized")
+	}
+	project, err := a.projectService.GetProject(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project %s: %w", projectID, err)
+	}
+	return a.mcpManager.GetAntigravityPluginStatus(project)
+}
+
+// GetWorkspaceSkillStatus returns installation and version status for a standalone SKILL.md.
+func (a *App) GetWorkspaceSkillStatus(projectID string, client string) (*models.PluginInstallStatus, error) {
+	if a.mcpManager == nil {
+		return nil, fmt.Errorf("mcp manager not initialized")
+	}
+	if a.projectService == nil {
+		return nil, fmt.Errorf("project service not initialized")
+	}
+	project, err := a.projectService.GetProject(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load project %s: %w", projectID, err)
+	}
+	return a.mcpManager.GetWorkspaceSkillStatus(project, client)
+}
+
 // GetAllProjectsStats returns cumulative statistics across all projects.
 // Exposed to frontend as: window.go.main.App.GetAllProjectsStats
 func (a *App) GetAllProjectsStats() (*models.ProjectStats, error) {

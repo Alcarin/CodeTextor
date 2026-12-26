@@ -73,3 +73,23 @@ type VCSFile struct {
 	Path   string `json:"p"`
 	Status string `json:"s"` // git/svn status code (e.g. "M", "A", "D", "??")
 }
+
+// AntigravityPluginInstallResult describes a generated workspace plugin for Antigravity.
+type AntigravityPluginInstallResult struct {
+	PluginName      string   `json:"pluginName"`
+	PluginDir       string   `json:"pluginDir"`
+	RelativePath    string   `json:"relativePath"`
+	ServerURL       string   `json:"serverUrl"`
+	IsLocal         bool     `json:"isLocal"`
+	TemplateVersion string   `json:"templateVersion,omitempty"`
+	Files           []string `json:"files"`
+}
+
+// PluginInstallStatus reports whether a generated plugin or skill exists and whether an update is available.
+type PluginInstallStatus struct {
+	Installed        bool   `json:"installed"`
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	LatestVersion    string `json:"latestVersion"`
+	UpdateAvailable  bool   `json:"updateAvailable"`
+	RelativePath     string `json:"relativePath"`
+}

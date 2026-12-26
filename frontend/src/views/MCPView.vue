@@ -87,6 +87,7 @@ onUnmounted(() => {
       :project-id="projectId"
       :project-server-url="projectServerUrl"
       :project-label="currentProjectLabel"
+      :host="config.host"
       :has-project="Boolean(currentProject)"
     />
   </div>

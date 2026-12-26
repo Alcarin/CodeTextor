@@ -366,6 +366,21 @@ func (m *MockProjectServiceAPI) GetIndexedFiles(projectID string) ([]*models.Ind
 	}
 	return nil, nil
 }
+func (m *MockProjectServiceAPI) GetDirectoryBreakdown(projectID, prefix string) ([]models.DirectoryStat, error) {
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) GetProjectDetailedStats(projectID string) (*models.ProjectDetailedStats, error) {
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) GetTopSymbolsPage(projectID, scope string, offset, limit int) (*models.PagedTopSymbols, error) {
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) GetTopFilesPage(projectID, sortBy string, offset, limit int) (*models.PagedTopFiles, error) {
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) GetUnreferencedSymbolsPage(projectID, prefix, kind string, offset, limit int) (*models.PagedUnreferencedSymbols, error) {
+	return nil, nil
+}
 func (m *MockProjectServiceAPI) Close() error {
 	if m.CloseFunc != nil {
 		return m.CloseFunc()

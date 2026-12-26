@@ -1,15 +1,26 @@
 package main
 
 import (
+	"CodeTextor/backend/pkg/config"
 	"CodeTextor/backend/pkg/utils"
 	"embed"
 	"log"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed VERSION
+var embeddedVersion string
+
+func init() {
+	if v := strings.TrimSpace(embeddedVersion); v != "" && (config.Version == "" || config.Version == "0.0.0-dev") {
+		config.Version = v
+	}
+}
 
 func main() {
 	_, closeDevLog := utils.InitDevFileLogger()

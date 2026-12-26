@@ -7,6 +7,7 @@ export {
 } from "./models.js";
 
 export type {
+    AntigravityPluginInstallResult,
     Chunk,
     DirectoryStat,
     EmbeddingCapabilities,
@@ -29,6 +30,7 @@ export type {
     OutlineNode,
     PagedTopFiles,
     PagedTopSymbols,
+    PluginInstallStatus,
     Project,
     ProjectConfig,
     ProjectDetailedStats,

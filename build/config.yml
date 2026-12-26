@@ -9,7 +9,7 @@ info:
   description: "CodeTextor - Semantic Code Indexing and MCP Server"
   copyright: "(c) 2026, Francesco Rubeo"
   comments: "CodeTextor desktop application"
-  version: "0.1.0"
+  version: "1.0.0-rc.1"
 
 dev_mode:
   root_path: .
