@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner';
 import { UiBadge, UiButton, UiCard, UiTabs, type TabItem } from '../ui';
 import AntigravityPluginCard from './AntigravityPluginCard.vue';
 import ProjectMcpInstallCard from './ProjectMcpInstallCard.vue';
+import SnippetBlock from './SnippetBlock.vue';
 import WorkspaceSkillCard from './WorkspaceSkillCard.vue';
 
 const props = defineProps<{
@@ -37,34 +38,23 @@ const tabs: TabItem[] = [
 
 const snippets = computed(() => {
   const serverName = `codetextor-${props.projectId}`;
+  const basicServerJson = JSON.stringify(
+    { mcpServers: { [serverName]: { url: props.projectServerUrl } } },
+    null,
+    2
+  );
   return {
     agyCli: `agy mcp add ${serverName} ${props.projectServerUrl}`,
-    antigravityJson: JSON.stringify(
-      { mcpServers: { [serverName]: { url: props.projectServerUrl } } },
-      null,
-      2
-    ),
+    antigravityJson: basicServerJson,
     claudeCli: `claude mcp add --transport http ${serverName} ${props.projectServerUrl}`,
     claudeJson: JSON.stringify(
       { mcpServers: { [serverName]: { type: 'http', url: props.projectServerUrl } } },
       null,
       2
     ),
-    vscodeMcpJson: JSON.stringify(
-      { mcpServers: { [serverName]: { url: props.projectServerUrl } } },
-      null,
-      2
-    ),
-    cursorJson: JSON.stringify(
-      { mcpServers: { [serverName]: { url: props.projectServerUrl } } },
-      null,
-      2
-    ),
-    windsurfJson: JSON.stringify(
-      { mcpServers: { [serverName]: { url: props.projectServerUrl } } },
-      null,
-      2
-    ),
+    vscodeMcpJson: basicServerJson,
+    cursorJson: basicServerJson,
+    windsurfJson: basicServerJson,
     codexCli: `codex mcp add ${serverName} --url ${props.projectServerUrl}`,
     codexToml: `[mcp_servers.${serverName}]\nurl = "${props.projectServerUrl}"`,
   };
@@ -109,28 +99,18 @@ const snippets = computed(() => {
               :host="host"
               :has-project="hasProject"
             />
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Antigravity — CLI (agy)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('agyCli', snippets.agyCli, 'agy CLI command')">
-                  <Check v-if="copiedKey === 'agyCli'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.agyCli }}</code></pre>
-            </div>
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Antigravity — Global manual snippet (~/.gemini/config/mcp_config.json)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('antigravity', snippets.antigravityJson, 'mcp_config.json')">
-                  <Check v-if="copiedKey === 'antigravity'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.antigravityJson }}</code></pre>
-            </div>
+            <SnippetBlock
+              title="Antigravity — CLI (agy)"
+              :code="snippets.agyCli"
+              :copied="copiedKey === 'agyCli'"
+              @copy="copySnippet('agyCli', snippets.agyCli, 'agy CLI command')"
+            />
+            <SnippetBlock
+              title="Antigravity — Global manual snippet (~/.gemini/config/mcp_config.json)"
+              :code="snippets.antigravityJson"
+              :copied="copiedKey === 'antigravity'"
+              @copy="copySnippet('antigravity', snippets.antigravityJson, 'mcp_config.json')"
+            />
           </div>
         </template>
 
@@ -144,34 +124,19 @@ const snippets = computed(() => {
               :has-project="hasProject"
               label="Claude Code (.mcp.json)"
             />
-
-            <WorkspaceSkillCard
-              :project-id="projectId"
-              client="claude"
-              :has-project="hasProject"
+            <WorkspaceSkillCard :project-id="projectId" client="claude" :has-project="hasProject" />
+            <SnippetBlock
+              title="Claude Code — CLI"
+              :code="snippets.claudeCli"
+              :copied="copiedKey === 'claudeCli'"
+              @copy="copySnippet('claudeCli', snippets.claudeCli, 'CLI command')"
             />
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Claude Code — CLI</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('claudeCli', snippets.claudeCli, 'CLI command')">
-                  <Check v-if="copiedKey === 'claudeCli'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.claudeCli }}</code></pre>
-            </div>
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Claude Code — Manual snippet (.mcp.json)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('claudeJson', snippets.claudeJson, '.mcp.json')">
-                  <Check v-if="copiedKey === 'claudeJson'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.claudeJson }}</code></pre>
-            </div>
+            <SnippetBlock
+              title="Claude Code — Manual snippet (.mcp.json)"
+              :code="snippets.claudeJson"
+              :copied="copiedKey === 'claudeJson'"
+              @copy="copySnippet('claudeJson', snippets.claudeJson, '.mcp.json')"
+            />
           </div>
         </template>
 
@@ -185,7 +150,6 @@ const snippets = computed(() => {
               :has-project="hasProject"
               label="VS Code / Copilot (.mcp.json)"
             />
-
             <ProjectMcpInstallCard
               :project-id="projectId"
               client="cursor"
@@ -194,45 +158,25 @@ const snippets = computed(() => {
               :has-project="hasProject"
               label="Cursor (.cursor/mcp.json)"
             />
-
-            <WorkspaceSkillCard
-              :project-id="projectId"
-              client="agents"
-              :has-project="hasProject"
+            <WorkspaceSkillCard :project-id="projectId" client="agents" :has-project="hasProject" />
+            <SnippetBlock
+              title="VS Code / Copilot — Manual snippet (.mcp.json)"
+              :code="snippets.vscodeMcpJson"
+              :copied="copiedKey === 'vscodeMcpJson'"
+              @copy="copySnippet('vscodeMcpJson', snippets.vscodeMcpJson, '.mcp.json')"
             />
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">VS Code / Copilot — Manual snippet (.mcp.json)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('vscodeMcpJson', snippets.vscodeMcpJson, '.mcp.json')">
-                  <Check v-if="copiedKey === 'vscodeMcpJson'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.vscodeMcpJson }}</code></pre>
-            </div>
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Cursor — Manual snippet (.cursor/mcp.json)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('cursorJson', snippets.cursorJson, '.cursor/mcp.json')">
-                  <Check v-if="copiedKey === 'cursorJson'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.cursorJson }}</code></pre>
-            </div>
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Windsurf — Global manual snippet (~/.codeium/windsurf/mcp_config.json)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('windsurfJson', snippets.windsurfJson, 'Windsurf mcp_config.json')">
-                  <Check v-if="copiedKey === 'windsurfJson'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.windsurfJson }}</code></pre>
-            </div>
+            <SnippetBlock
+              title="Cursor — Manual snippet (.cursor/mcp.json)"
+              :code="snippets.cursorJson"
+              :copied="copiedKey === 'cursorJson'"
+              @copy="copySnippet('cursorJson', snippets.cursorJson, '.cursor/mcp.json')"
+            />
+            <SnippetBlock
+              title="Windsurf — Global manual snippet (~/.codeium/windsurf/mcp_config.json)"
+              :code="snippets.windsurfJson"
+              :copied="copiedKey === 'windsurfJson'"
+              @copy="copySnippet('windsurfJson', snippets.windsurfJson, 'Windsurf mcp_config.json')"
+            />
           </div>
         </template>
 
@@ -246,34 +190,19 @@ const snippets = computed(() => {
               :has-project="hasProject"
               label="Codex CLI (.codex/config.toml)"
             />
-
-            <WorkspaceSkillCard
-              :project-id="projectId"
-              client="agents"
-              :has-project="hasProject"
+            <WorkspaceSkillCard :project-id="projectId" client="agents" :has-project="hasProject" />
+            <SnippetBlock
+              title="Codex — CLI"
+              :code="snippets.codexCli"
+              :copied="copiedKey === 'codexCli'"
+              @copy="copySnippet('codexCli', snippets.codexCli, 'Codex CLI command')"
             />
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Codex — CLI</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('codexCli', snippets.codexCli, 'Codex CLI command')">
-                  <Check v-if="copiedKey === 'codexCli'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.codexCli }}</code></pre>
-            </div>
-
-            <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-text-secondary">Codex — Manual snippet (.codex/config.toml)</span>
-                <UiButton variant="ghost" size="xs" @click="copySnippet('codex', snippets.codexToml, 'Codex config')">
-                  <Check v-if="copiedKey === 'codex'" class="h-3.5 w-3.5 text-success-text" />
-                  <Copy v-else class="h-3.5 w-3.5" />
-                </UiButton>
-              </div>
-              <pre class="overflow-x-auto rounded-xs bg-surface-input p-2.5 font-mono text-[11px] text-text-primary"><code>{{ snippets.codexToml }}</code></pre>
-            </div>
+            <SnippetBlock
+              title="Codex — Manual snippet (.codex/config.toml)"
+              :code="snippets.codexToml"
+              :copied="copiedKey === 'codex'"
+              @copy="copySnippet('codex', snippets.codexToml, 'Codex config')"
+            />
           </div>
         </template>
       </UiTabs>
