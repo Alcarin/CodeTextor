@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { LayoutGrid, List, Plus, RefreshCw, Settings } from '@lucide/vue';
+import { LayoutGrid, List, Plus, RefreshCw } from '@lucide/vue';
 import { UiButton } from '../ui';
 
 defineProps<{
   isLoading: boolean;
+  hasProjects: boolean;
 }>();
 
 const viewMode = defineModel<'grid' | 'table'>('viewMode', { required: true });
@@ -11,14 +12,18 @@ const viewMode = defineModel<'grid' | 'table'>('viewMode', { required: true });
 const emit = defineEmits<{
   create: [];
   refresh: [];
-  openSettings: [];
 }>();
 </script>
 
 <template>
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div class="flex flex-wrap items-center gap-2">
-      <UiButton variant="primary" data-testid="create-project-btn" @click="emit('create')">
+      <UiButton
+        v-if="hasProjects"
+        variant="primary"
+        data-testid="create-project-btn"
+        @click="emit('create')"
+      >
         <Plus class="h-4 w-4" aria-hidden="true" />
         <span>Create New Project</span>
       </UiButton>
@@ -26,13 +31,12 @@ const emit = defineEmits<{
         <RefreshCw :class="['h-4 w-4', isLoading && 'animate-spin']" aria-hidden="true" />
         <span>{{ isLoading ? 'Refreshing…' : 'Refresh' }}</span>
       </UiButton>
-      <UiButton variant="secondary" @click="emit('openSettings')">
-        <Settings class="h-4 w-4" aria-hidden="true" />
-        <span>Settings</span>
-      </UiButton>
     </div>
 
-    <div class="inline-flex items-center rounded-sm border border-border-default bg-surface-sidebar p-0.5">
+    <div
+      v-if="hasProjects"
+      class="inline-flex items-center rounded-sm border border-border-default bg-surface-sidebar p-0.5"
+    >
       <button
         type="button"
         title="Grid view"

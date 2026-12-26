@@ -71,12 +71,7 @@ onMounted(loadConfig);
 <template>
   <UiCard>
     <template #header>
-      <div>
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-          Model Context Protocol
-        </p>
-        <h4 class="text-sm font-semibold text-text-primary">Local Server</h4>
-      </div>
+      <h4 class="text-sm font-semibold text-text-primary">Local Server</h4>
       <UiBadge variant="neutral">HTTP · localhost</UiBadge>
     </template>
 
@@ -85,7 +80,7 @@ onMounted(loadConfig);
         Configure the MCP server that IDE clients connect to.
       </p>
 
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_120px]">
         <UiFormField label="Host" for-id="mcp-host">
           <UiInput id="mcp-host" v-model="host" placeholder="127.0.0.1" :disabled="loading" />
         </UiFormField>
@@ -116,7 +111,7 @@ onMounted(loadConfig);
     <template #footer>
       <UiButton variant="primary" size="sm" :loading="saving" @click="saveConfig">
         <Save class="h-3.5 w-3.5" aria-hidden="true" />
-        Save server
+        Save
       </UiButton>
     </template>
   </UiCard>

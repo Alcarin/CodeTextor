@@ -3,12 +3,11 @@ import { FolderOpen, RefreshCw, Settings2 } from '@lucide/vue';
 import { ref } from 'vue';
 import IndexedFilesTable from '../components/indexing/IndexedFilesTable.vue';
 import IndexingProgressCard from '../components/indexing/IndexingProgressCard.vue';
-import ProjectFormModal from '../components/ProjectFormModal.vue';
 import { UiButton, UiCard, UiConfirmDialog, UiEmptyState } from '../components/ui';
 import { useIndexingView } from '../composables/useIndexingView';
 import { useNavigation } from '../composables/useNavigation';
 
-const { navigateTo } = useNavigation();
+const { navigateTo, openProjectForm } = useNavigation();
 const {
   currentProject,
   progress,
@@ -31,16 +30,9 @@ const {
   toggleSort,
   toggleContinuousIndexing,
   reindexProject,
-  refreshAfterSettingsSave,
 } = useIndexingView();
 
-const isProjectFormOpen = ref(false);
 const isReindexConfirmOpen = ref(false);
-
-const handleProjectSave = async () => {
-  await refreshAfterSettingsSave();
-  isProjectFormOpen.value = false;
-};
 
 const handleConfirmReindex = async () => {
   isReindexConfirmOpen.value = false;
@@ -49,7 +41,7 @@ const handleConfirmReindex = async () => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-7xl space-y-5 p-6">
+  <div class="w-full space-y-5 p-6">
     <template v-if="hasCurrentProject && currentProject">
       <IndexingProgressCard
         :project-name="currentProject.name"
@@ -93,7 +85,7 @@ const handleConfirmReindex = async () => {
           </div>
 
           <div class="summary-actions flex items-center gap-2">
-            <UiButton variant="secondary" size="sm" @click="isProjectFormOpen = true">
+            <UiButton variant="secondary" size="sm" @click="openProjectForm(currentProject, 'indexing')">
               <Settings2 class="h-3.5 w-3.5" aria-hidden="true" />
               <span>Edit Configuration</span>
             </UiButton>
@@ -148,12 +140,5 @@ const handleConfirmReindex = async () => {
         </template>
       </UiEmptyState>
     </UiCard>
-
-    <ProjectFormModal
-      v-if="isProjectFormOpen"
-      :project="currentProject"
-      @cancel="isProjectFormOpen = false"
-      @save="handleProjectSave"
-    />
   </div>
 </template>

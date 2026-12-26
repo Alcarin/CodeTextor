@@ -63,6 +63,18 @@
     color: var(--color-text-primary);
   }
 
+  /* Wails v3 frameless window titlebar drag regions */
+  .titlebar-drag {
+    app-region: drag;
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+
+  .titlebar-no-drag {
+    app-region: no-drag;
+    -webkit-app-region: no-drag;
+  }
+
   /* Consistent subtle dark scrollbars */
   ::-webkit-scrollbar {
     width: 8px;

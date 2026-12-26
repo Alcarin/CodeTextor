@@ -52,12 +52,20 @@ const createMockProject = (id: string, name: string, path: string) => ({
 
 describe('ProjectsView.vue', () => {
   const navigateToMock = vi.fn();
+  const openProjectFormMock = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useNavigation).mockReturnValue({
       currentView: ref('projects'),
+      previousView: ref('projects'),
+      settingsSection: ref('llamacpp'),
+      projectFormTarget: ref(null),
+      projectFormReturnView: ref('projects'),
       navigateTo: navigateToMock,
+      openSettings: vi.fn(),
+      openProjectForm: openProjectFormMock,
+      goBack: vi.fn(),
     });
     vi.mocked(backend.listProjects).mockResolvedValue([]);
     vi.mocked(backend.getSelectedProject).mockResolvedValue(null);
@@ -103,27 +111,23 @@ describe('ProjectsView.vue', () => {
     expect(wrapper.find('table').exists()).toBe(true);
   });
 
-  it('opens create form when button is clicked', async () => {
+  it('opens dedicated project form view when create button is clicked', async () => {
+    vi.mocked(backend.listProjects).mockResolvedValue([
+      createMockProject('p1', 'Project 1', '/path1'),
+    ]);
     const wrapper = mount(ProjectsView);
     await flushPromises();
 
     await wrapper.get('[data-testid="create-project-btn"]').trigger('click');
-    expect(wrapper.findComponent({ name: 'ProjectFormModal' }).exists()).toBe(true);
+    expect(openProjectFormMock).toHaveBeenCalledWith(null, 'projects');
   });
 
-  it('handles project save from modal', async () => {
-    const savedProject = createMockProject('new-p', 'New Project', '/new/path');
-    vi.mocked(backend.setSelectedProject).mockResolvedValue(undefined);
-
+  it('hides duplicate toolbar CTA and view toggle when no projects exist', async () => {
     const wrapper = mount(ProjectsView);
     await flushPromises();
 
-    await wrapper.get('[data-testid="create-project-btn"]').trigger('click');
-    const modal = wrapper.findComponent({ name: 'ProjectFormModal' });
-
-    await modal.vm.$emit('save', savedProject);
-    await flushPromises();
-
-    expect(backend.listProjects).toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="create-project-btn"]').exists()).toBe(false);
+    expect(wrapper.findAll('.toggle-btn')).toHaveLength(0);
+    expect(wrapper.text()).toContain('Create Your First Project');
   });
 });

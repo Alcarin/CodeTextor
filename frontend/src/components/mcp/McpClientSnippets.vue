@@ -84,7 +84,7 @@ const snippets = computed(() => ({
 
       <UiTabs :tabs="tabs" default-value="claude">
         <template #claude>
-          <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div class="grid grid-cols-1 gap-3">
             <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-text-secondary">Claude Code CLI</span>
@@ -110,7 +110,7 @@ const snippets = computed(() => ({
         </template>
 
         <template #gemini>
-          <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div class="grid grid-cols-1 gap-3">
             <div class="space-y-1.5 rounded-sm border border-border-subtle bg-surface-sidebar/60 p-3">
               <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-text-secondary">Gemini CLI</span>

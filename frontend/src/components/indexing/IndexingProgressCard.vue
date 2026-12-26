@@ -50,7 +50,7 @@ const emit = defineEmits<{
             @update:model-value="(val) => emit('toggle', val)"
           />
           <span class="text-xs font-medium text-text-secondary">
-            {{ indexingEnabled ? 'Disable continuous indexing' : 'Enable continuous indexing' }}
+            Continuous indexing
           </span>
         </div>
       </div>

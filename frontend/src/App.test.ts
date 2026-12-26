@@ -48,6 +48,7 @@ describe('App.vue', () => {
   const currentProjectRef = ref<any>(null);
   const currentViewRef = ref<any>('projects');
   const navigateToMock = vi.fn((view) => { currentViewRef.value = view; });
+  const openSettingsMock = vi.fn(() => { currentViewRef.value = 'settings'; });
 
   beforeEach(() => {
     currentProjectRef.value = null;
@@ -64,9 +65,17 @@ describe('App.vue', () => {
     });
     vi.mocked(useNavigation).mockReturnValue({
       currentView: currentViewRef,
+      previousView: ref('projects'),
+      settingsSection: ref('llamacpp'),
+      projectFormTarget: ref(null),
+      projectFormReturnView: ref('projects'),
       navigateTo: navigateToMock,
+      openSettings: openSettingsMock,
+      openProjectForm: vi.fn(),
+      goBack: vi.fn(),
     });
     navigateToMock.mockClear();
+    openSettingsMock.mockClear();
   });
 
   const mountComponent = () => mount(App, {
@@ -80,13 +89,16 @@ describe('App.vue', () => {
         OutlineView: { template: '<div>Outline</div>' },
         StatsView: { template: '<div>Stats</div>' },
         MCPView: { template: '<div>MCP</div>' },
+        SettingsView: { template: '<div data-testid="settings-view-mock">Settings</div>' },
+        ProjectFormView: { template: '<div data-testid="project-form-view-mock">Project Form</div>' },
       }
     }
   });
 
-  it('renders the main layout', () => {
+  it('renders the main layout with titlebar, sidebar, and footer', () => {
     const wrapper = mountComponent();
     expect(wrapper.find('.app-nav').exists()).toBe(true);
+    expect(wrapper.find('.app-sidebar').exists()).toBe(true);
     expect(wrapper.find('.app-main').exists()).toBe(true);
     expect(wrapper.find('.app-footer').exists()).toBe(true);
     expect(wrapper.text()).toContain('CodeTextor');
@@ -97,25 +109,45 @@ describe('App.vue', () => {
     expect(wrapper.find('[data-testid="projects-view-mock"]').exists()).toBe(true);
   });
 
-  it('disables navigation when no project is selected', async () => {
+  it('separates global items from project-scoped items when no project is selected', async () => {
     const wrapper = mountComponent();
-    // Navigation tabs should not be visible when no project is selected
-    const navTabs = wrapper.find('.nav-tabs');
-    expect(navTabs.exists()).toBe(false);
+    await flushPromises();
+
+    const sidebarButtons = wrapper.findAll('.app-sidebar button').map((b) => b.text());
+    expect(sidebarButtons).toContain('Projects');
+    expect(sidebarButtons).toContain('Settings');
+    expect(sidebarButtons).not.toContain('MCP Connect');
+    expect(sidebarButtons).not.toContain('Search');
+    expect(sidebarButtons).not.toContain('Indexing');
+    expect(wrapper.find('.app-sidebar').text()).toContain('Select a project');
   });
 
-  it('enables navigation when a project is selected', async () => {
+  it('shows project-scoped navigation including MCP Connect when a project is selected', async () => {
     currentProjectRef.value = { id: 'p1', name: 'Test Project' };
     const wrapper = mountComponent();
     await flushPromises();
 
-    const searchButton = wrapper.findAll('button').find(b => b.text().includes('Search'));
+    const searchButton = wrapper.findAll('.app-sidebar button').find(b => b.text().includes('Search'));
     expect(searchButton).toBeDefined();
     expect(searchButton!.attributes('disabled')).toBeUndefined();
 
-    const indexingButton = wrapper.findAll('button').find(b => b.text().includes('Indexing'));
+    const indexingButton = wrapper.findAll('.app-sidebar button').find(b => b.text().includes('Indexing'));
     expect(indexingButton).toBeDefined();
     expect(indexingButton!.attributes('disabled')).toBeUndefined();
+
+    const mcpButton = wrapper.findAll('.app-sidebar button').find(b => b.text().includes('MCP Connect'));
+    expect(mcpButton).toBeDefined();
+  });
+
+  it('opens global MCP settings when footer MCP status is clicked', async () => {
+    const wrapper = mountComponent();
+    await flushPromises();
+
+    const footerMcpBtn = wrapper.findAll('.app-footer button').find(b => b.text().includes('MCP'));
+    expect(footerMcpBtn).toBeDefined();
+    await footerMcpBtn!.trigger('click');
+
+    expect(openSettingsMock).toHaveBeenCalledWith('mcp');
   });
 
   it('navigates to a different view on button click', async () => {
@@ -127,5 +159,19 @@ describe('App.vue', () => {
     await flushPromises();
 
     expect(wrapper.find('[data-testid="indexing-view-mock"]').exists()).toBe(true);
+  });
+
+  it('renders custom window controls and allows navigating to settings without a project', async () => {
+    const wrapper = mountComponent();
+    await flushPromises();
+
+    expect(wrapper.find('button[aria-label="Minimize window"]').exists()).toBe(true);
+    expect(wrapper.find('button[aria-label="Close window"]').exists()).toBe(true);
+
+    await wrapper.get('button[aria-label="Application settings"]').trigger('click');
+    await flushPromises();
+
+    expect(navigateToMock).toHaveBeenCalledWith('settings');
+    expect(wrapper.find('[data-testid="settings-view-mock"]').exists()).toBe(true);
   });
 });

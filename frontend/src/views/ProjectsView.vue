@@ -7,25 +7,20 @@ import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import DeleteConfirmModal from '../components/DeleteConfirmModal.vue';
 import ProjectCard from '../components/ProjectCard.vue';
-import ProjectFormModal from '../components/ProjectFormModal.vue';
 import ProjectsToolbar from '../components/projects/ProjectsToolbar.vue';
 import ProjectTable from '../components/ProjectTable.vue';
-import AppSettingsModal from '../components/settings/AppSettingsModal.vue';
 import { UiButton, UiEmptyState, UiSpinner } from '../components/ui';
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
 import type { Project } from '../types';
 
 const { currentProject, setCurrentProject, clearCurrentProject } = useCurrentProject();
-const { navigateTo } = useNavigation();
+const { navigateTo, openProjectForm } = useNavigation();
 
 const projects = ref<Project[]>([]);
 const isLoading = ref(false);
-const showProjectForm = ref(false);
 const showDeleteConfirm = ref(false);
-const showSettingsModal = ref(false);
 const projectToDelete = ref<Project | null>(null);
-const projectToEdit = ref<Project | null>(null);
 const viewMode = useStorage<'grid' | 'table'>('codetextor_projects_view_mode', 'grid');
 let unsubscribeStatus: (() => void) | null = null;
 
@@ -42,33 +37,11 @@ const loadProjects = async () => {
 };
 
 const openCreateForm = () => {
-  projectToEdit.value = null;
-  showProjectForm.value = true;
+  openProjectForm(null, 'projects');
 };
 
 const openEditForm = (project: Project) => {
-  projectToEdit.value = project;
-  showProjectForm.value = true;
-};
-
-const cancelProjectForm = () => {
-  showProjectForm.value = false;
-  projectToEdit.value = null;
-};
-
-const handleProjectSave = async (project: Project) => {
-  const index = projects.value.findIndex((p) => p.id === project.id);
-  if (index !== -1) {
-    projects.value[index] = project;
-    toast.success(`Updated "${project.name}"`);
-  } else {
-    projects.value.push(project);
-    await setCurrentProject(project);
-    toast.success(`Created "${project.name}"`);
-    navigateTo('indexing');
-  }
-  showProjectForm.value = false;
-  projectToEdit.value = null;
+  openProjectForm(project, 'projects');
 };
 
 const confirmDelete = (project: Project) => {
@@ -145,13 +118,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-7xl space-y-5 p-6">
+  <div class="w-full space-y-5 p-6">
     <ProjectsToolbar
       v-model:view-mode="viewMode"
       :is-loading="isLoading"
+      :has-projects="projects.length > 0"
       @create="openCreateForm"
       @refresh="loadProjects"
-      @open-settings="showSettingsModal = true"
     />
 
     <div
@@ -203,20 +176,11 @@ onUnmounted(() => {
       @delete="confirmDelete"
     />
 
-    <ProjectFormModal
-      v-if="showProjectForm"
-      :project="projectToEdit"
-      @save="handleProjectSave"
-      @cancel="cancelProjectForm"
-    />
-
     <DeleteConfirmModal
       v-if="showDeleteConfirm && projectToDelete"
       :project="projectToDelete"
       @confirm="deleteProject"
       @cancel="cancelDelete"
     />
-
-    <AppSettingsModal v-if="showSettingsModal" :open="showSettingsModal" @close="showSettingsModal = false" />
   </div>
 </template>

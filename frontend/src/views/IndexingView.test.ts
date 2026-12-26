@@ -43,14 +43,6 @@ vi.mock('../api/backend', () => ({
   }
 }));
 
-// Mock ProjectFormModal to avoid deep nesting
-vi.mock('../components/ProjectFormModal.vue', () => ({
-  default: {
-    name: 'ProjectFormModal',
-    template: '<div class="mock-project-form">Modal</div>'
-  }
-}));
-
 vi.mock('@wailsio/runtime', () => ({
   Events: {
     On: vi.fn().mockReturnValue(() => {}),
@@ -63,6 +55,7 @@ vi.mock('@wailsio/runtime', () => ({
 describe('IndexingView.vue', () => {
   const setCurrentProjectMock = vi.fn();
   const navigateToMock = vi.fn();
+  const openProjectFormMock = vi.fn();
   const currentProjectRef = ref<any>(null);
   const backendMock = vi.mocked(backend);
 
@@ -101,7 +94,14 @@ describe('IndexingView.vue', () => {
     });
     vi.mocked(useNavigation).mockReturnValue({
       currentView: ref('indexing'),
+      previousView: ref('projects'),
+      settingsSection: ref('llamacpp'),
+      projectFormTarget: ref(null),
+      projectFormReturnView: ref('projects'),
       navigateTo: navigateToMock,
+      openSettings: vi.fn(),
+      openProjectForm: openProjectFormMock,
+      goBack: vi.fn(),
     });
     setCurrentProjectMock.mockClear();
     navigateToMock.mockClear();
@@ -127,15 +127,16 @@ describe('IndexingView.vue', () => {
     expect(wrapper.text()).toContain('1 folders included, 0 excluded');
   });
 
-  it('opens ProjectFormModal when Edit Configuration is clicked', async () => {
-    currentProjectRef.value = mockProject();
+  it('opens dedicated project form view when Edit Configuration is clicked', async () => {
+    const project = mockProject();
+    currentProjectRef.value = project;
     const wrapper = mount(IndexingView);
     await flushPromises();
 
     const editBtn = wrapper.findAll('button').find(b => b.text().includes('Edit Configuration'));
     await editBtn?.trigger('click');
-    
-    expect(wrapper.findComponent({ name: 'ProjectFormModal' }).exists()).toBe(true);
+
+    expect(openProjectFormMock).toHaveBeenCalledWith(project, 'indexing');
   });
 
   it('no longer contains embedding and scope configuration cards', async () => {
@@ -177,26 +178,6 @@ describe('IndexingView.vue', () => {
     expect(wrapper.find('.global-progress-meta').text()).toContain('25% complete');
     expect(wrapper.find('.global-progress-meta').text()).toContain('25 / 100 files');
     expect(wrapper.find('.status-line').text()).toContain('Status: INDEXING');
-  });
-
-  it('closes project configuration modal when cancel is emitted', async () => {
-    currentProjectRef.value = mockProject();
-    const wrapper = mount(IndexingView, {
-      global: {
-        stubs: {
-          ProjectFormModal: {
-            template: '<div class="project-form-modal-stub"><button class="cancel-stub" @click="$emit(\'cancel\')">Cancel</button></div>',
-          },
-        },
-      },
-    });
-    await flushPromises();
-
-    await wrapper.find('.summary-actions button').trigger('click');
-    expect(wrapper.find('.project-form-modal-stub').exists()).toBe(true);
-
-    await wrapper.find('.cancel-stub').trigger('click');
-    expect(wrapper.find('.project-form-modal-stub').exists()).toBe(false);
   });
 
   it('triggers backend.reindexProject after confirming Reindex dialog', async () => {

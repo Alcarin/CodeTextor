@@ -28,21 +28,14 @@ export function useOnnxRuntimeSettings() {
   const runtimeStatus = computed(() => {
     const s = runtimeSettings.value;
     if (!s) return 'Unknown';
-    if (!s.runtimeAvailable) return 'Runtime unavailable';
-    let label = 'Runtime ready';
-    if (s.activeExecutionProvider && s.activeExecutionProvider !== 'CPU') {
-      label += ` (${s.activeExecutionProvider} GPU)`;
-    } else if (s.activeExecutionProvider === 'CPU') {
-      label += ' (CPU)';
-    }
-    if (s.requiresRestart) label += ' · restart required';
-    return label;
+    if (!s.runtimeAvailable) return 'Not installed';
+    return s.requiresRestart ? 'Ready · restart required' : 'Ready';
   });
 
   const statusVariant = computed<'neutral' | 'danger' | 'warning' | 'success'>(() => {
     const s = runtimeSettings.value;
     if (!s) return 'neutral';
-    if (!s.runtimeAvailable) return 'danger';
+    if (!s.runtimeAvailable) return 'warning';
     return s.requiresRestart ? 'warning' : 'success';
   });
 

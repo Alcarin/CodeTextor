@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Plus, X } from '@lucide/vue';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import { EMBEDDING_DOWNLOAD_PROGRESS_EVENT } from '../constants/events';
@@ -15,6 +15,38 @@ interface EmbeddingDownloadProgressPayload {
   downloaded: number;
   total: number;
 }
+
+const props = defineProps<{
+  backendFilter?: 'llamacpp' | 'onnx';
+}>();
+
+const isLlamaCppModel = (model: EmbeddingModelInfo) =>
+  model.backend === 'llamacpp' || model.sourceType === 'gguf';
+
+const filterMeta = {
+  llamacpp: {
+    title: 'llama.cpp Models (GGUF)',
+    description: 'Download or register quantized GGUF embedding models executed by the llama-server sidecar.',
+    empty: 'No llama.cpp models configured',
+  },
+  onnx: {
+    title: 'ONNX & FastEmbed Models',
+    description: 'Download or register ONNX and FastEmbed models executed locally by ONNX Runtime.',
+    empty: 'No ONNX models configured',
+  },
+  all: {
+    title: 'Embedding Models',
+    description: 'Manage available embedding models, download missing weights, or register custom models for all projects.',
+    empty: 'No embedding models configured',
+  },
+} as const;
+
+const filteredModels = computed(() =>
+  !props.backendFilter
+    ? models.value
+    : models.value.filter((m) => (props.backendFilter === 'llamacpp' ? isLlamaCppModel(m) : !isLlamaCppModel(m)))
+);
+const meta = computed(() => filterMeta[props.backendFilter ?? 'all']);
 
 const models = ref<EmbeddingModelInfo[]>([]);
 const isLoading = ref(false);
@@ -144,12 +176,7 @@ onBeforeUnmount(() => {
   <UiCard>
     <template #header>
       <div class="card-header flex w-full items-center justify-between gap-3">
-        <div>
-          <p class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-            Models catalog
-          </p>
-          <h4 class="text-sm font-semibold text-text-primary">Embedding Models</h4>
-        </div>
+        <h4 class="text-sm font-semibold text-text-primary">{{ meta.title }}</h4>
         <UiButton variant="secondary" size="sm" :disabled="isSaving" @click="toggleAddForm">
           <X v-if="showAddForm" class="h-3.5 w-3.5" aria-hidden="true" />
           <Plus v-else class="h-3.5 w-3.5" aria-hidden="true" />
@@ -159,9 +186,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div class="space-y-3.5">
-      <p class="text-xs text-text-secondary">
-        Manage available embedding models, download missing weights, or register custom models for all projects.
-      </p>
+      <p class="text-xs text-text-secondary">{{ meta.description }}</p>
 
       <UiAlert v-if="errorMessage" variant="danger">{{ errorMessage }}</UiAlert>
 
@@ -177,25 +202,42 @@ onBeforeUnmount(() => {
         <span>Loading embedding models…</span>
       </div>
 
-      <UiEmptyState
-        v-else-if="models.length === 0"
-        title="No embedding models configured"
-        compact
-      />
+      <UiEmptyState v-else-if="filteredModels.length === 0" :title="meta.empty" compact />
 
-      <ul v-else class="space-y-2">
-        <EmbeddingModelRow
-          v-for="model in models"
-          :key="model.id"
-          :model="model"
-          :is-downloading="downloadingModelId === model.id"
-          :any-downloading="Boolean(downloadingModelId)"
-          :download-stage="downloadStage"
-          :download-percent="downloadPercent"
-          :download-has-total="downloadHasTotal"
-          @download="downloadModel"
-        />
-      </ul>
+      <div
+        v-else
+        class="overflow-x-auto rounded-sm border border-border-subtle bg-surface-panel"
+      >
+        <table class="w-full border-collapse text-left text-xs">
+          <thead>
+            <tr class="border-b border-border-subtle bg-surface-sidebar text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+              <th class="px-3 py-2">Model</th>
+              <th class="px-3 py-2">Description</th>
+              <th class="px-3 py-2">Language</th>
+              <th class="px-3 py-2">Dim</th>
+              <th class="px-3 py-2">Context</th>
+              <th class="px-3 py-2">Disk</th>
+              <th class="px-3 py-2">RAM</th>
+              <th class="px-3 py-2">Latency</th>
+              <th class="px-3 py-2">Quality</th>
+              <th class="px-3 py-2 text-right">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <EmbeddingModelRow
+              v-for="model in filteredModels"
+              :key="model.id"
+              :model="model"
+              :is-downloading="downloadingModelId === model.id"
+              :any-downloading="Boolean(downloadingModelId)"
+              :download-stage="downloadStage"
+              :download-percent="downloadPercent"
+              :download-has-total="downloadHasTotal"
+              @download="downloadModel"
+            />
+          </tbody>
+        </table>
+      </div>
     </div>
   </UiCard>
 </template>

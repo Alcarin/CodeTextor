@@ -37,8 +37,12 @@ func main() {
 		Title:            "CodeTextor",
 		Width:            1040,
 		Height:           768,
-		BackgroundColour: application.NewRGB(27, 38, 54),
+		Frameless:        true,
+		BackgroundColour: application.NewRGB(15, 18, 25),
 		URL:              "/",
+		Windows: application.WindowsWindow{
+			NonClientRegionSupport: true,
+		},
 	})
 
 	if err := app.Run(); err != nil {

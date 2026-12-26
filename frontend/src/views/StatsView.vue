@@ -61,7 +61,7 @@ onMounted(loadStats);
 </script>
 
 <template>
-  <div class="mx-auto max-w-6xl space-y-5 p-6">
+  <div class="w-full space-y-5 p-6">
     <UiCard v-if="!currentProject">
       <UiEmptyState
         title="No Project Selected"

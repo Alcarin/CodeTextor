@@ -70,7 +70,7 @@ describe('EmbeddingModelsSettings.vue', () => {
     expect(items[0].find('button').exists()).toBe(false);
 
     expect(items[1].text()).toContain('BGE Small');
-    expect(items[1].text()).toContain('Pending');
+    expect(items[1].text()).not.toContain('Available');
     expect(items[1].find('button').text()).toBe('Download');
   });
 

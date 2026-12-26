@@ -27,7 +27,11 @@ export function formatBytes(bytes = 0): string {
   if (normalized === 0) return '0 Bytes';
   const k = 1024;
   const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-  const i = Math.min(sizes.length - 1, Math.floor(Math.log(normalized) / Math.log(k)));
-  const value = normalized / Math.pow(k, i);
+  let i = Math.min(sizes.length - 1, Math.floor(Math.log(normalized) / Math.log(k)));
+  let value = normalized / Math.pow(k, i);
+  if (value >= 1000 && i < sizes.length - 1) {
+    i += 1;
+    value = normalized / Math.pow(k, i);
+  }
   return `${Math.round(value * 100) / 100} ${sizes[i]}`;
 }

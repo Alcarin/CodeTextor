@@ -57,6 +57,9 @@ function handleAddExclude() {
           :disabled="isSaving || isLoadingModels"
           class="h-9 w-full rounded-sm border border-border-default bg-surface-input px-3 text-sm text-text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-subtle disabled:opacity-50"
         >
+          <option v-if="!isLoadingModels && embeddingModels.length === 0" value="">
+            No models available
+          </option>
           <option v-for="model in embeddingModels" :key="model.id" :value="model.id">
             {{ model.displayName }} ({{ model.dimension }}d)
           </option>
@@ -82,7 +85,7 @@ function handleAddExclude() {
     </div>
   </section>
 
-  <section class="rounded-md border border-border-subtle bg-surface-sidebar/50 p-4">
+  <section class="rounded-md border border-border-subtle bg-surface-sidebar/50 p-4 lg:col-span-2">
     <div class="mb-3 border-b border-border-subtle pb-2.5">
       <div class="flex items-center gap-2">
         <FolderTree class="h-4 w-4 text-accent-hover" aria-hidden="true" />
@@ -141,7 +144,9 @@ function handleAddExclude() {
 
         <div class="flex items-center gap-1.5">
           <UiInput
+            id="exclude-pattern-input"
             v-model="newExcludePattern"
+            aria-label="New exclude pattern"
             placeholder="e.g. *.log, dist/**"
             class="h-8 text-xs font-mono"
             @keydown.enter.prevent="handleAddExclude"

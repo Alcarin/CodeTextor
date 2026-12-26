@@ -32,12 +32,7 @@ const {
 <template>
   <UiCard>
     <template #header>
-      <div>
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-          Embeddings runtime
-        </p>
-        <h4 class="text-sm font-semibold text-text-primary">ONNX Runtime</h4>
-      </div>
+      <h4 class="text-sm font-semibold text-text-primary">ONNX Runtime</h4>
       <UiBadge :variant="statusVariant">
         {{ settingsLoading ? 'Checking…' : runtimeStatus }}
       </UiBadge>
@@ -143,7 +138,18 @@ const {
         @click="clearRuntimePath"
       >
         <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-        Clear path
+        Use default
+      </UiButton>
+      <div class="flex-1" />
+      <UiButton
+        variant="secondary"
+        size="sm"
+        :loading="settingsTesting"
+        :disabled="settingsSaving || isDownloadingRuntime"
+        @click="testRuntimePath"
+      >
+        <FlaskConical class="h-3.5 w-3.5" aria-hidden="true" />
+        Test path
       </UiButton>
       <UiButton
         variant="secondary"
@@ -153,28 +159,17 @@ const {
         @click="downloadRuntime"
       >
         <Download class="h-3.5 w-3.5" aria-hidden="true" />
-        {{ isDownloadingRuntime ? 'Downloading…' : 'Download Runtime' }}
-      </UiButton>
-      <div class="flex-1" />
-      <UiButton
-        variant="secondary"
-        size="sm"
-        :loading="settingsTesting"
-        :disabled="isDownloadingRuntime"
-        @click="testRuntimePath"
-      >
-        <FlaskConical class="h-3.5 w-3.5" aria-hidden="true" />
-        Test path
+        {{ isDownloadingRuntime ? 'Downloading…' : 'Download runtime' }}
       </UiButton>
       <UiButton
         variant="primary"
         size="sm"
         :loading="settingsSaving"
-        :disabled="isDownloadingRuntime"
+        :disabled="settingsTesting || isDownloadingRuntime"
         @click="saveRuntimeSettings"
       >
         <Save class="h-3.5 w-3.5" aria-hidden="true" />
-        Save runtime
+        Save
       </UiButton>
     </template>
   </UiCard>

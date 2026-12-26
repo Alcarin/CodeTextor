@@ -6,6 +6,7 @@ import { onBackendEvent } from './api/events';
 import { backend } from './api/backend';
 import AppFooter from './components/layout/AppFooter.vue';
 import AppHeader from './components/layout/AppHeader.vue';
+import AppSidebar from './components/layout/AppSidebar.vue';
 import { useCurrentProject } from './composables/useCurrentProject';
 import { useNavigation, type ViewName } from './composables/useNavigation';
 import type { MCPServerStatus, ProjectStats } from './types';
@@ -13,16 +14,19 @@ import ChunksView from './views/ChunksView.vue';
 import IndexingView from './views/IndexingView.vue';
 import MCPView from './views/MCPView.vue';
 import OutlineView from './views/OutlineView.vue';
+import ProjectFormView from './views/ProjectFormView.vue';
 import ProjectsView from './views/ProjectsView.vue';
 import SearchView from './views/SearchView.vue';
+import SettingsView from './views/SettingsView.vue';
 import StatsView from './views/StatsView.vue';
 
-const { currentView, navigateTo } = useNavigation();
+const { currentView, projectFormTarget, navigateTo, openSettings } = useNavigation();
 const { currentProject, loadCurrentProject } = useCurrentProject();
 
 const projectStats = ref<ProjectStats | null>(null);
 const mcpStatus = ref<MCPServerStatus | null>(null);
 const appVersion = ref('');
+const mobileMenuOpen = ref(false);
 let statusUnsubscribe: (() => void) | null = null;
 
 navigateTo('projects');
@@ -35,12 +39,17 @@ const viewMap = {
   chunks: ChunksView,
   stats: StatsView,
   mcp: MCPView,
+  settings: SettingsView,
+  'project-form': ProjectFormView,
 } as const;
 
 const currentComponent = computed(() => viewMap[currentView.value] ?? ProjectsView);
 
 const isNavigationAllowed = (view: ViewName): boolean =>
-  view === 'projects' || currentProject.value !== null;
+  view === 'projects' ||
+  view === 'settings' ||
+  view === 'project-form' ||
+  currentProject.value !== null;
 
 const handleNavigate = (view: ViewName) => {
   if (isNavigationAllowed(view)) {
@@ -62,7 +71,7 @@ const { resume: startStatsPolling } = useIntervalFn(updateFooterStats, 5000, {
 });
 
 watch(currentProject, (newProject) => {
-  if (!newProject && currentView.value !== 'projects') {
+  if (!newProject && !isNavigationAllowed(currentView.value)) {
     navigateTo('projects');
   }
 });
@@ -77,7 +86,7 @@ onMounted(async () => {
     appVersion.value = 'unknown';
   }
 
-  if (!currentProject.value && currentView.value !== 'projects') {
+  if (!currentProject.value && !isNavigationAllowed(currentView.value)) {
     navigateTo('projects');
   }
 
@@ -99,18 +108,31 @@ onUnmounted(() => {
     <AppHeader
       :current-project="currentProject"
       :current-view="currentView"
-      @navigate="handleNavigate"
+      :project-form-target="projectFormTarget"
+      @toggle-mobile-menu="mobileMenuOpen = !mobileMenuOpen"
     />
 
-    <main class="app-main flex-1 overflow-y-auto overflow-x-hidden">
-      <component :is="currentComponent" />
-    </main>
+    <div class="flex min-h-0 flex-1 overflow-hidden">
+      <AppSidebar
+        :current-project="currentProject"
+        :current-view="currentView"
+        :mobile-open="mobileMenuOpen"
+        @navigate="handleNavigate"
+        @close-mobile="mobileMenuOpen = false"
+      />
+
+      <main class="app-main min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <component :is="currentComponent" />
+      </main>
+    </div>
 
     <AppFooter
       :app-version="appVersion"
       :current-project="currentProject"
       :project-stats="projectStats"
       :mcp-status="mcpStatus"
+      @navigate="handleNavigate"
+      @open-mcp-settings="openSettings('mcp')"
     />
 
     <Toaster theme="dark" position="bottom-right" rich-colors />

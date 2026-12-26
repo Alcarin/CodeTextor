@@ -91,9 +91,15 @@ const emit = defineEmits<{
         <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
         <span>Edit</span>
       </UiButton>
-      <UiButton variant="danger" size="sm" @click="emit('delete', project)">
+      <UiButton
+        variant="ghost"
+        size="sm"
+        aria-label="Delete project"
+        title="Delete project"
+        class="text-text-muted hover:bg-danger-subtle hover:text-danger-text"
+        @click="emit('delete', project)"
+      >
         <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Delete</span>
       </UiButton>
     </template>
   </UiCard>

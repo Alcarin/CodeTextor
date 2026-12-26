@@ -32,12 +32,7 @@ const {
 <template>
   <UiCard>
     <template #header>
-      <div>
-        <p class="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-          Embeddings runtime · GGUF
-        </p>
-        <h4 class="text-sm font-semibold text-text-primary">llama.cpp Runtime (Sidecar)</h4>
-      </div>
+      <h4 class="text-sm font-semibold text-text-primary">llama.cpp Runtime (Sidecar)</h4>
       <UiBadge :variant="statusVariant">
         {{ settingsLoading ? 'Checking…' : runtimeStatus }}
       </UiBadge>
@@ -139,6 +134,7 @@ const {
         <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
         Use managed
       </UiButton>
+      <div class="flex-1" />
       <UiButton
         variant="secondary"
         size="sm"
