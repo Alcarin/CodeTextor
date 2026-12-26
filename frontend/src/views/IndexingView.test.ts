@@ -56,6 +56,8 @@ describe('IndexingView.vue', () => {
   const setCurrentProjectMock = vi.fn();
   const navigateToMock = vi.fn();
   const openProjectFormMock = vi.fn();
+  const openFileInOutlineMock = vi.fn();
+  const openFileInChunksMock = vi.fn();
   const currentProjectRef = ref<any>(null);
   const backendMock = vi.mocked(backend);
 
@@ -98,9 +100,14 @@ describe('IndexingView.vue', () => {
       settingsSection: ref('llamacpp'),
       projectFormTarget: ref(null),
       projectFormReturnView: ref('projects'),
+      targetFilePath: computed(() => null),
       navigateTo: navigateToMock,
       openSettings: vi.fn(),
       openProjectForm: openProjectFormMock,
+      openFileInOutline: openFileInOutlineMock,
+      openFileInChunks: openFileInChunksMock,
+      consumeNavigationTarget: vi.fn().mockReturnValue(null),
+      consumeTargetFilePath: vi.fn().mockReturnValue(null),
       goBack: vi.fn(),
     });
     setCurrentProjectMock.mockClear();
@@ -210,5 +217,55 @@ describe('IndexingView.vue', () => {
 
     expect(backendMock.reindexProject).toHaveBeenCalledWith('p1');
     expect(dialog.props('open')).toBe(false);
+  });
+
+  it('opens a file in Outline or Chunks from the indexed files table', async () => {
+    currentProjectRef.value = mockProject();
+    backendMock.getIndexedFiles.mockResolvedValue([
+      {
+        path: 'src/app.ts',
+        languages: ['typescript'],
+        symbols: 5,
+        lines: 42,
+        size: '1KB',
+        lastModified: Math.floor(Date.now() / 1000),
+      },
+    ]);
+
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    await wrapper.find('[data-testid="open-outline-btn"]').trigger('click');
+    expect(openFileInOutlineMock).toHaveBeenCalledWith('src/app.ts');
+
+    await wrapper.find('[data-testid="open-chunks-btn"]').trigger('click');
+    expect(openFileInChunksMock).toHaveBeenCalledWith('src/app.ts');
+  });
+
+  it('sorts indexed files by normalized byte size', async () => {
+    currentProjectRef.value = mockProject();
+    backendMock.getIndexedFiles.mockResolvedValue([
+      { path: 'medium.ts', languages: ['typescript'], symbols: 1, lines: 10, size: '20 KB', lastModified: 1 },
+      { path: 'large.ts', languages: ['typescript'], symbols: 1, lines: 10, size: '10 MB', lastModified: 1 },
+      { path: 'small.ts', languages: ['typescript'], symbols: 1, lines: 10, size: '500 B', lastModified: 1 },
+    ]);
+
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    const sizeHeader = wrapper.findAll('th').find((th) => th.text().includes('Size'));
+    expect(sizeHeader).toBeDefined();
+    await sizeHeader!.trigger('click');
+
+    const getRowFiles = () => wrapper.findAll('tbody tr').map((tr) => tr.find('td').text());
+    expect(getRowFiles()[0]).toContain('small.ts');
+    expect(getRowFiles()[1]).toContain('medium.ts');
+    expect(getRowFiles()[2]).toContain('large.ts');
+
+    // Toggle descending
+    await sizeHeader!.trigger('click');
+    expect(getRowFiles()[0]).toContain('large.ts');
+    expect(getRowFiles()[1]).toContain('medium.ts');
+    expect(getRowFiles()[2]).toContain('small.ts');
   });
 });

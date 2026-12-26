@@ -35,3 +35,33 @@ export function formatBytes(bytes = 0): string {
   }
   return `${Math.round(value * 100) / 100} ${sizes[i]}`;
 }
+
+export function formatTokenCount(count?: number): string {
+  if (!count) return '';
+  if (count < 1000) return `${count}t`;
+  return `${(count / 1000).toFixed(1)}kt`;
+}
+
+const BYTE_UNITS: Record<string, number> = {
+  b: 1,
+  byte: 1,
+  bytes: 1,
+  kb: 1024,
+  kib: 1024,
+  mb: 1024 ** 2,
+  mib: 1024 ** 2,
+  gb: 1024 ** 3,
+  gib: 1024 ** 3,
+  tb: 1024 ** 4,
+  tib: 1024 ** 4,
+};
+
+export function parseByteSize(size?: string): number {
+  if (!size) return 0;
+  const match = size.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]+)?$/);
+  if (!match) return 0;
+  const value = Number.parseFloat(match[1]);
+  if (Number.isNaN(value)) return 0;
+  const unit = (match[2] || 'b').toLowerCase();
+  return value * (BYTE_UNITS[unit] ?? 1);
+}

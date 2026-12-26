@@ -7,7 +7,7 @@ import { UiButton, UiCard, UiConfirmDialog, UiEmptyState } from '../components/u
 import { useIndexingView } from '../composables/useIndexingView';
 import { useNavigation } from '../composables/useNavigation';
 
-const { navigateTo, openProjectForm } = useNavigation();
+const { navigateTo, openProjectForm, openFileInOutline, openFileInChunks } = useNavigation();
 const {
   currentProject,
   progress,
@@ -113,6 +113,8 @@ const handleConfirmReindex = async () => {
         :sort-key="sortKey"
         :sort-order="sortOrder"
         @sort="toggleSort"
+        @open-outline="openFileInOutline"
+        @open-chunks="openFileInChunks"
       />
 
       <UiConfirmDialog

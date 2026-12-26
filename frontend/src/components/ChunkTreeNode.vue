@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Blocks } from '@lucide/vue';
 import { computed } from 'vue';
+import { formatTokenCount } from '../lib/formatters';
 import type { Chunk } from '../types';
 
 defineOptions({ name: 'ChunkTreeNode' });
@@ -17,12 +18,6 @@ const emit = defineEmits<{
 }>();
 
 const isSelected = computed(() => props.selectedNodeId === props.chunk.id);
-
-const formatTokenCount = (count?: number): string => {
-  if (!count) return '';
-  if (count < 1000) return `${count}t`;
-  return `${(count / 1000).toFixed(1)}kt`;
-};
 </script>
 
 <template>

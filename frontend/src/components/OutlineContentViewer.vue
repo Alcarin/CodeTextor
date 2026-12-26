@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { FileCode2 } from '@lucide/vue';
-import { computed, nextTick, ref, watch } from 'vue';
+import { Blocks, FileCode2 } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
 import { backend } from '../api/backend';
+import { useNavigation } from '../composables/useNavigation';
 import type { OutlineNode } from '../types';
-import { UiAlert, UiBadge, UiEmptyState, UiSpinner } from './ui';
+import CodeViewer from './CodeViewer.vue';
+import { UiAlert, UiBadge, UiButton, UiEmptyState, UiSpinner } from './ui';
 
 const props = defineProps<{
   projectId: string;
@@ -12,11 +14,17 @@ const props = defineProps<{
   fileVersion?: number;
 }>();
 
+const { openFileInChunks } = useNavigation();
+
 const fileContent = ref('');
 const isLoading = ref(false);
 const error = ref('');
-const highlightedLines = ref<{ start: number; end: number } | null>(null);
-const codeContainerRef = ref<HTMLElement | null>(null);
+
+const highlightRange = computed(() =>
+  props.selectedNode
+    ? { start: props.selectedNode.startLine, end: props.selectedNode.endLine }
+    : null
+);
 
 const loadFileContent = async () => {
   if (!props.projectId || !props.filePath) {
@@ -43,30 +51,6 @@ watch(
     if (next !== undefined && next !== prev) loadFileContent();
   }
 );
-
-watch(
-  () => props.selectedNode,
-  (node) => {
-    highlightedLines.value = node ? { start: node.startLine, end: node.endLine } : null;
-    if (node) {
-      nextTick(() => {
-        const el = codeContainerRef.value?.querySelector('.line-highlighted');
-        if (el instanceof HTMLElement) el.scrollIntoView({ block: 'center' });
-      });
-    }
-  }
-);
-
-const displayLines = computed(() => {
-  if (!fileContent.value) return [];
-  return fileContent.value.split('\n').map((content, index) => {
-    const lineNumber = index + 1;
-    const isHighlighted = highlightedLines.value
-      ? lineNumber >= highlightedLines.value.start && lineNumber <= highlightedLines.value.end
-      : false;
-    return { lineNumber, content, isHighlighted };
-  });
-});
 </script>
 
 <template>
@@ -94,24 +78,38 @@ const displayLines = computed(() => {
     <template v-else>
       <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-sidebar/60 px-4 py-2.5">
         <span class="truncate font-mono text-xs text-text-primary">{{ filePath }}</span>
-        <div v-if="selectedNode" class="flex items-center gap-2">
-          <UiBadge variant="accent" size="sm">{{ selectedNode.name }}</UiBadge>
-          <UiBadge variant="neutral" size="sm">
-            Lines {{ selectedNode.startLine }}–{{ selectedNode.endLine }}
-          </UiBadge>
+        <div class="flex flex-wrap items-center gap-2">
+          <template v-if="selectedNode">
+            <UiBadge variant="accent" size="sm">{{ selectedNode.name }}</UiBadge>
+            <UiBadge variant="neutral" size="sm">
+              Lines {{ selectedNode.startLine }}–{{ selectedNode.endLine }}
+            </UiBadge>
+          </template>
+          <UiButton
+            variant="secondary"
+            size="xs"
+            :title="`Open ${filePath} in Chunks`"
+            data-testid="open-in-chunks-btn"
+            @click="
+              openFileInChunks(
+                filePath,
+                selectedNode
+                  ? { line: selectedNode.startLine, symbolName: selectedNode.name }
+                  : undefined
+              )
+            "
+          >
+            <Blocks class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Chunks</span>
+          </UiButton>
         </div>
       </header>
 
-      <div ref="codeContainerRef" class="flex-1 overflow-auto bg-surface-input p-3">
-        <pre class="m-0 font-mono text-xs leading-5"><code><div
-          v-for="line in displayLines"
-          :key="line.lineNumber"
-          :class="[
-            'flex px-2',
-            line.isHighlighted && 'line-highlighted border-l-2 border-accent bg-accent-subtle',
-          ]"
-        ><span class="mr-4 inline-block w-10 shrink-0 select-none text-right text-text-muted">{{ line.lineNumber }}</span><span class="whitespace-pre text-text-primary">{{ line.content }}</span></div></code></pre>
-      </div>
+      <CodeViewer
+        :content="fileContent"
+        :file-path="filePath"
+        :highlight-range="highlightRange"
+      />
     </template>
   </div>
 </template>

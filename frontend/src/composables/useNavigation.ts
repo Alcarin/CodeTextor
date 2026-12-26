@@ -5,7 +5,7 @@
   Notes: Provides reactive navigation state for the application.
 */
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import type { Project } from '../types';
 
 // Available views in the application
@@ -22,12 +22,20 @@ export type ViewName =
 
 export type SettingsSectionId = 'llamacpp' | 'onnx' | 'mcp';
 
+export interface FileNavigationTarget {
+  filePath: string;
+  line?: number;
+  symbolName?: string;
+}
+
 // Current active view and navigation history for dedicated config views
 const currentView = ref<ViewName>('indexing');
 const previousView = ref<ViewName>('projects');
 const settingsSection = ref<SettingsSectionId>('llamacpp');
 const projectFormTarget = ref<Project | null>(null);
 const projectFormReturnView = ref<ViewName>('projects');
+const targetFile = ref<FileNavigationTarget | null>(null);
+const targetFilePath = computed(() => targetFile.value?.filePath ?? null);
 
 /**
  * Composable for managing navigation state.
@@ -73,15 +81,56 @@ export function useNavigation() {
     currentView.value = previousView.value || 'projects';
   };
 
+  /**
+   * Navigates to the Outline view and requests opening a specific file (and optional symbol/line).
+   */
+  const openFileInOutline = (
+    filePath: string,
+    options?: { line?: number; symbolName?: string }
+  ) => {
+    targetFile.value = { filePath, ...options };
+    navigateTo('outline');
+  };
+
+  /**
+   * Navigates to the Chunks view and requests opening a specific file (and optional symbol/line).
+   */
+  const openFileInChunks = (
+    filePath: string,
+    options?: { line?: number; symbolName?: string }
+  ) => {
+    targetFile.value = { filePath, ...options };
+    navigateTo('chunks');
+  };
+
+  /**
+   * Reads and clears the pending file navigation target for Outline/Chunks views.
+   */
+  const consumeNavigationTarget = (): FileNavigationTarget | null => {
+    const target = targetFile.value;
+    targetFile.value = null;
+    return target;
+  };
+
+  /**
+   * Reads and clears the pending target file path for Outline/Chunks views.
+   */
+  const consumeTargetFilePath = (): string | null => consumeNavigationTarget()?.filePath ?? null;
+
   return {
     currentView,
     previousView,
     settingsSection,
     projectFormTarget,
     projectFormReturnView,
+    targetFilePath,
     navigateTo,
     openSettings,
     openProjectForm,
+    openFileInOutline,
+    openFileInChunks,
+    consumeNavigationTarget,
+    consumeTargetFilePath,
     goBack,
   };
 }

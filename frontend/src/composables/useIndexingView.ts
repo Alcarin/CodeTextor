@@ -2,8 +2,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
+import { parseByteSize } from '../lib/formatters';
 import type { IndexedFile, IndexingProgress, ProjectStats } from '../types';
 import { useCurrentProject } from './useCurrentProject';
+
+export type IndexedFileSortKey = 'path' | 'symbols' | 'lines' | 'size' | 'lastModified';
 
 export function useIndexingView() {
   const { currentProject, refreshCurrentProject } = useCurrentProject();
@@ -23,7 +26,7 @@ export function useIndexingView() {
   const searchText = ref('');
   const languageFilter = ref('');
   const supportedExtensions = ref<string[]>([]);
-  const sortKey = ref<'path' | 'symbols' | 'lines' | 'lastModified'>('path');
+  const sortKey = ref<IndexedFileSortKey>('path');
   const sortOrder = ref<1 | -1>(1);
   const isInitializing = ref(false);
   const isReindexing = ref(false);
@@ -54,18 +57,21 @@ export function useIndexingView() {
     if (languageFilter.value) {
       filtered = filtered.filter((f) => f.languages?.includes(languageFilter.value));
     }
-    filtered.sort((a: any, b: any) => {
+    filtered.sort((a: IndexedFile, b: IndexedFile) => {
+      if (sortKey.value === 'size') {
+        return (parseByteSize(a.size) - parseByteSize(b.size)) * sortOrder.value;
+      }
       const valA = a[sortKey.value];
       const valB = b[sortKey.value];
       if (typeof valA === 'string' && typeof valB === 'string') {
         return valA.localeCompare(valB) * sortOrder.value;
       }
-      return ((valA || 0) - (valB || 0)) * sortOrder.value;
+      return (((valA as number) || 0) - ((valB as number) || 0)) * sortOrder.value;
     });
     return filtered;
   });
 
-  const toggleSort = (key: 'path' | 'symbols' | 'lines' | 'lastModified') => {
+  const toggleSort = (key: IndexedFileSortKey) => {
     if (sortKey.value === key) {
       sortOrder.value = sortOrder.value === 1 ? -1 : 1;
     } else {

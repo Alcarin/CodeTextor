@@ -44,9 +44,14 @@ describe('MCPView.vue', () => {
       settingsSection: ref('llamacpp'),
       projectFormTarget: ref(null),
       projectFormReturnView: ref('projects'),
+      targetFilePath: computed(() => null),
       navigateTo: vi.fn(),
       openSettings: openSettingsMock,
       openProjectForm: vi.fn(),
+      openFileInOutline: vi.fn(),
+      openFileInChunks: vi.fn(),
+      consumeNavigationTarget: vi.fn().mockReturnValue(null),
+      consumeTargetFilePath: vi.fn().mockReturnValue(null),
       goBack: vi.fn(),
     });
     backendMock.getMCPConfig.mockResolvedValue({

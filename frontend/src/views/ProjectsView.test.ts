@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import ProjectsView from './ProjectsView.vue';
 import { backend } from '../api/backend';
 import { useNavigation } from '../composables/useNavigation';
@@ -62,9 +62,14 @@ describe('ProjectsView.vue', () => {
       settingsSection: ref('llamacpp'),
       projectFormTarget: ref(null),
       projectFormReturnView: ref('projects'),
+      targetFilePath: computed(() => null),
       navigateTo: navigateToMock,
       openSettings: vi.fn(),
       openProjectForm: openProjectFormMock,
+      openFileInOutline: vi.fn(),
+      openFileInChunks: vi.fn(),
+      consumeNavigationTarget: vi.fn().mockReturnValue(null),
+      consumeTargetFilePath: vi.fn().mockReturnValue(null),
       goBack: vi.fn(),
     });
     vi.mocked(backend.listProjects).mockResolvedValue([]);

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { Blocks, Check, Copy } from '@lucide/vue';
+import { Blocks, Check, Copy, FolderTree } from '@lucide/vue';
 import { useClipboard } from '@vueuse/core';
 import { computed } from 'vue';
 import { toast } from 'vue-sonner';
+import { useNavigation } from '../composables/useNavigation';
+import { formatTokenCount } from '../lib/formatters';
 import type { Chunk } from '../types';
+import CodeViewer from './CodeViewer.vue';
 import { UiBadge, UiButton, UiEmptyState } from './ui';
 
 const props = defineProps<{
@@ -12,24 +15,12 @@ const props = defineProps<{
   selectedChunk?: Chunk | null;
 }>();
 
+const { openFileInOutline } = useNavigation();
 const { copy, copied } = useClipboard({ copiedDuring: 1500 });
 
 const chunkLineCount = computed(() =>
   props.selectedChunk ? props.selectedChunk.lineEnd - props.selectedChunk.lineStart + 1 : null
 );
-
-const formatTokenCount = (count?: number): string => {
-  if (!count) return '';
-  return count < 1000 ? `${count}t` : `${(count / 1000).toFixed(1)}kt`;
-};
-
-const chunkContentLines = computed(() => {
-  if (!props.selectedChunk?.content) return [];
-  return props.selectedChunk.content.split('\n').map((content, index) => ({
-    lineNumber: index + 1,
-    content,
-  }));
-});
 
 const handleCopy = async () => {
   if (!props.selectedChunk?.content) return;
@@ -73,6 +64,22 @@ const handleCopy = async () => {
           <UiBadge v-if="selectedChunk.tokenCount" variant="accent" size="sm">
             {{ formatTokenCount(selectedChunk.tokenCount) }}
           </UiBadge>
+          <UiButton
+            v-if="filePath"
+            variant="secondary"
+            size="xs"
+            :title="`Open ${filePath} in Outline`"
+            data-testid="open-in-outline-btn"
+            @click="
+              openFileInOutline(filePath, {
+                line: selectedChunk.lineStart,
+                symbolName: selectedChunk.symbolName,
+              })
+            "
+          >
+            <FolderTree class="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Outline</span>
+          </UiButton>
           <UiButton variant="secondary" size="xs" @click="handleCopy">
             <Check v-if="copied" class="h-3.5 w-3.5 text-success-text" aria-hidden="true" />
             <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
@@ -85,13 +92,12 @@ const handleCopy = async () => {
         Chunk content (text sent to embedder)
       </div>
 
-      <div class="flex-1 overflow-auto bg-surface-input p-3">
-        <pre class="m-0 font-mono text-xs leading-5"><code><div
-          v-for="line in chunkContentLines"
-          :key="line.lineNumber"
-          class="flex px-2"
-        ><span class="mr-4 inline-block w-10 shrink-0 select-none text-right text-text-muted">{{ line.lineNumber }}</span><span class="whitespace-pre text-text-primary">{{ line.content }}</span></div></code></pre>
-      </div>
+      <CodeViewer
+        :content="selectedChunk.content"
+        :start-line="selectedChunk.lineStart || 1"
+        :language="selectedChunk.language"
+        :file-path="filePath"
+      />
     </template>
   </div>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, FolderSearch, Search } from '@lucide/vue';
+import { ArrowDown, ArrowUp, Blocks, FolderSearch, FolderTree, Search } from '@lucide/vue';
+import type { IndexedFileSortKey } from '../../composables/useIndexingView';
 import type { IndexedFile } from '../../types';
 import { UiBadge, UiCard, UiEmptyState, UiInput, UiSpinner } from '../ui';
 
@@ -8,7 +9,7 @@ defineProps<{
   isLoading: boolean;
   availableLanguages: string[];
   supportedExtensions: string[];
-  sortKey: 'path' | 'symbols' | 'lines' | 'lastModified';
+  sortKey: IndexedFileSortKey;
   sortOrder: 1 | -1;
 }>();
 
@@ -16,7 +17,9 @@ const searchText = defineModel<string>('search', { required: true });
 const languageFilter = defineModel<string>('language', { required: true });
 
 const emit = defineEmits<{
-  sort: [key: 'path' | 'symbols' | 'lines' | 'lastModified'];
+  sort: [key: IndexedFileSortKey];
+  openOutline: [filePath: string];
+  openChunks: [filePath: string];
 }>();
 
 const getFileName = (relativePath: string) => {
@@ -95,13 +98,19 @@ const formatTimestamp = (timestamp: number) =>
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lines'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="px-4 py-2.5">Size</th>
+            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'size')">
+              <span class="inline-flex items-center gap-1">
+                Size
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'size'" class="h-3 w-3" />
+              </span>
+            </th>
             <th class="cursor-pointer px-4 py-2.5 select-none hover:text-text-primary" @click="emit('sort', 'lastModified')">
               <span class="inline-flex items-center gap-1">
                 Last Modified
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lastModified'" class="h-3 w-3" />
               </span>
             </th>
+            <th class="px-4 py-2.5 text-right">Inspect</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border-subtle">
@@ -120,8 +129,41 @@ const formatTimestamp = (timestamp: number) =>
             </td>
             <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.symbols }}</td>
             <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.lines }}</td>
-            <td class="px-4 py-2.5 font-mono text-text-secondary">{{ file.size }}</td>
+            <td class="px-4 py-2.5 text-right font-mono text-text-secondary">{{ file.size }}</td>
             <td class="px-4 py-2.5 text-text-secondary">{{ formatTimestamp(file.lastModified) }}</td>
+            <td class="px-4 py-2.5 text-right">
+              <div class="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  :class="[
+                    'inline-flex items-center gap-1 rounded-sm border border-border-subtle px-2 py-1 text-[11px] font-medium transition-colors hover:border-border-default hover:bg-surface-panel hover:text-text-primary focus:outline-none focus:ring-1 focus:ring-accent',
+                    file.symbols === 0 ? 'text-text-muted opacity-70' : 'text-text-secondary',
+                  ]"
+                  :aria-label="`Open ${file.path} in Outline`"
+                  :title="
+                    file.symbols === 0
+                      ? `No symbols indexed — view ${file.path} source in Outline`
+                      : `Open ${file.path} in Outline`
+                  "
+                  data-testid="open-outline-btn"
+                  @click="emit('openOutline', file.path)"
+                >
+                  <FolderTree class="h-3 w-3" aria-hidden="true" />
+                  <span>Outline</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 rounded-sm border border-border-subtle px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-default hover:bg-surface-panel hover:text-text-primary focus:outline-none focus:ring-1 focus:ring-accent"
+                  :aria-label="`Open ${file.path} in Chunks`"
+                  :title="`Open ${file.path} in Chunks`"
+                  data-testid="open-chunks-btn"
+                  @click="emit('openChunks', file.path)"
+                >
+                  <Blocks class="h-3 w-3" aria-hidden="true" />
+                  <span>Chunks</span>
+                </button>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>

@@ -4,6 +4,7 @@ import { ref, computed } from 'vue';
 import OutlineView from './OutlineView.vue';
 import { backend } from '../api/backend';
 import { useCurrentProject } from '../composables/useCurrentProject';
+import { useNavigation } from '../composables/useNavigation';
 
 vi.mock('../composables/useCurrentProject');
 
@@ -86,5 +87,90 @@ describe('OutlineView.vue', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('File not found');
+  });
+
+  it('expands and fetches outline automatically when a target file is requested via navigation', async () => {
+    vi.spyOn(backend, 'getFilePreviews').mockResolvedValue([
+      {
+        absolutePath: '/root/src/nested.ts',
+        relativePath: 'src/nested.ts',
+        extension: '.ts',
+        size: '1 KB',
+        hidden: false,
+        lastModified: Date.now() / 1000,
+        isDir: false,
+      },
+    ]);
+    const getOutlineSpy = vi.spyOn(backend, 'getFileOutline').mockResolvedValue([
+      {
+        id: 'n1',
+        name: 'NestedFn',
+        kind: 'function',
+        filePath: 'src/nested.ts',
+        startLine: 1,
+        endLine: 5,
+        children: [],
+        convertValues: () => {},
+      } as any,
+    ]);
+    vi.spyOn(backend, 'readFileContent').mockResolvedValue('function NestedFn() {}');
+
+    const { openFileInOutline, targetFilePath } = useNavigation();
+    openFileInOutline('src/nested.ts');
+
+    const wrapper = mountComponent();
+    await flushPromises();
+
+    expect(targetFilePath.value).toBeNull();
+    expect(getOutlineSpy).toHaveBeenCalledWith('p1', 'src/nested.ts', 2);
+    expect(wrapper.text()).toContain('NestedFn');
+  });
+
+  it('expands ancestor symbols when deep-linking to a nested symbol from Chunks', async () => {
+    vi.spyOn(backend, 'getFilePreviews').mockResolvedValue([
+      {
+        absolutePath: '/root/src/service.ts',
+        relativePath: 'src/service.ts',
+        extension: '.ts',
+        size: '2 KB',
+        hidden: false,
+        lastModified: Date.now() / 1000,
+        isDir: false,
+      },
+    ]);
+    vi.spyOn(backend, 'getFileOutline').mockResolvedValue([
+      {
+        id: 'class-1',
+        name: 'MyService',
+        kind: 'class',
+        filePath: 'src/service.ts',
+        startLine: 1,
+        endLine: 40,
+        children: [
+          {
+            id: 'method-2',
+            name: 'runTask',
+            kind: 'method',
+            filePath: 'src/service.ts',
+            startLine: 15,
+            endLine: 25,
+            children: [],
+            convertValues: () => {},
+          } as any,
+        ],
+        convertValues: () => {},
+      } as any,
+    ]);
+    vi.spyOn(backend, 'readFileContent').mockResolvedValue('class MyService {}');
+
+    const { openFileInOutline } = useNavigation();
+    openFileInOutline('src/service.ts', { symbolName: 'MyService.runTask', line: 15 });
+
+    const wrapper = mountComponent();
+    await flushPromises();
+
+    // Parent class should be expanded so the nested method is visible in the tree
+    expect(wrapper.text()).toContain('MyService');
+    expect(wrapper.text()).toContain('runTask');
   });
 });

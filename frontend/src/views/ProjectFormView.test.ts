@@ -68,9 +68,14 @@ describe('ProjectFormView.vue', () => {
       settingsSection: ref('llamacpp'),
       projectFormTarget: projectFormTargetRef,
       projectFormReturnView: projectFormReturnViewRef,
+      targetFilePath: computed(() => null),
       navigateTo: navigateToMock,
       openSettings: vi.fn(),
       openProjectForm: vi.fn(),
+      openFileInOutline: vi.fn(),
+      openFileInChunks: vi.fn(),
+      consumeNavigationTarget: vi.fn().mockReturnValue(null),
+      consumeTargetFilePath: vi.fn().mockReturnValue(null),
       goBack: vi.fn(),
     });
     vi.mocked(useCurrentProject).mockReturnValue({

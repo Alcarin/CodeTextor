@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useNavigation, type SettingsSectionId } from '../composables/useNavigation';
 import SettingsView from './SettingsView.vue';
 
@@ -25,9 +25,14 @@ describe('SettingsView.vue', () => {
       settingsSection: settingsSectionRef,
       projectFormTarget: ref(null),
       projectFormReturnView: ref('projects'),
+      targetFilePath: computed(() => null),
       navigateTo: vi.fn(),
       openSettings: vi.fn(),
       openProjectForm: vi.fn(),
+      openFileInOutline: vi.fn(),
+      openFileInChunks: vi.fn(),
+      consumeNavigationTarget: vi.fn().mockReturnValue(null),
+      consumeTargetFilePath: vi.fn().mockReturnValue(null),
       goBack: goBackMock,
     });
   });

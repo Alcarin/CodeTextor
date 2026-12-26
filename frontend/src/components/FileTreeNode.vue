@@ -1,40 +1,34 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronRight, FileCode2, Folder, FolderOpen } from '@lucide/vue';
 import { computed } from 'vue';
-import type { Chunk, FileTreeNode as FileTreeNodeType, OutlineNode } from '../types';
-import ChunkTreeNode from './ChunkTreeNode.vue';
-import OutlineTreeNode from './OutlineTreeNode.vue';
+import type { FileTreeNode as FileTreeNodeType } from '../types';
 
 defineOptions({ name: 'FileTreeNode' });
 
 const props = defineProps<{
   node: FileTreeNodeType;
   level: number;
-  fetchOutline?: (node: FileTreeNodeType) => Promise<void>;
-  isOutlineNodeExpanded?: (id: string) => boolean;
-  toggleOutlineNode?: (id: string) => void;
-  onNodeClick?: (filePath: string, node: OutlineNode) => void;
-  onChunkClick?: (filePath: string, chunk: Chunk) => void;
-  onFileClick?: (node: FileTreeNodeType) => void;
-  selectedNodeId?: string;
-  simpleMode?: boolean;
-  chunksMode?: boolean;
+  selectedFilePath?: string;
+  onExpandFile?: (node: FileTreeNodeType) => Promise<void>;
 }>();
 
-const toggleNode = async () => {
-  if (props.simpleMode && !props.node.isDirectory && props.onFileClick) {
-    props.onFileClick(props.node);
-    return;
-  }
+defineSlots<{
+  'file-children'(props: { node: FileTreeNodeType; level: number }): any;
+}>();
 
+const isActiveFile = computed(
+  () => !props.node.isDirectory && Boolean(props.selectedFilePath) && props.selectedFilePath === props.node.path
+);
+
+const toggleNode = async () => {
   props.node.expanded = !props.node.expanded;
   if (
     !props.node.isDirectory &&
     props.node.expanded &&
     props.node.outlineStatus !== 'ready' &&
-    props.fetchOutline
+    props.onExpandFile
   ) {
-    await props.fetchOutline(props.node);
+    await props.onExpandFile(props.node);
   }
 };
 
@@ -52,14 +46,21 @@ const statusLabel = computed(() => {
 
 <template>
   <div
-    class="flex items-center gap-1.5 rounded-xs pr-2 py-0.5 text-xs transition-colors hover:bg-surface-elevated"
+    :data-file-path="!node.isDirectory ? node.path : undefined"
+    :class="[
+      'flex items-center gap-1.5 rounded-xs pr-2 py-0.5 text-xs transition-colors',
+      isActiveFile
+        ? 'bg-accent-subtle text-text-primary'
+        : 'hover:bg-surface-elevated',
+    ]"
     :style="{ paddingLeft: `${level * 1.1 + 0.35}rem` }"
   >
     <button
       type="button"
       class="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-text-primary cursor-pointer"
       :aria-expanded="node.expanded"
-      :aria-label="node.isDirectory ? 'Toggle folder' : 'Toggle file outline'"
+      :aria-current="isActiveFile ? 'true' : undefined"
+      :aria-label="node.isDirectory ? `Toggle folder ${node.name}` : `Toggle file ${node.name}`"
       data-testid="file-tree-toggle"
       @click="toggleNode"
     >
@@ -76,7 +77,7 @@ const statusLabel = computed(() => {
         ]"
         aria-hidden="true"
       />
-      <span class="truncate">{{ node.name }}</span>
+      <span :class="['truncate', isActiveFile && 'font-medium']">{{ node.name }}</span>
     </button>
 
     <span
@@ -96,56 +97,19 @@ const statusLabel = computed(() => {
       :key="child.path"
       :node="child"
       :level="level + 1"
-      :fetch-outline="fetchOutline"
-      :is-outline-node-expanded="isOutlineNodeExpanded"
-      :toggle-outline-node="toggleOutlineNode"
-      :on-node-click="onNodeClick"
-      :on-chunk-click="onChunkClick"
-      :on-file-click="onFileClick"
-      :selected-node-id="selectedNodeId"
-      :simple-mode="simpleMode"
-      :chunks-mode="chunksMode"
+      :selected-file-path="selectedFilePath"
+      :on-expand-file="onExpandFile"
+    >
+      <template #file-children="slotProps">
+        <slot name="file-children" v-bind="slotProps" />
+      </template>
+    </FileTreeNode>
+
+    <slot
+      v-if="!node.isDirectory && node.outlineStatus === 'ready'"
+      name="file-children"
+      :node="node"
+      :level="level + 1"
     />
-
-    <div v-if="!node.isDirectory && node.outlineStatus === 'ready' && chunksMode">
-      <div
-        v-if="!node.chunks || node.chunks.length === 0"
-        class="py-1 pl-8 text-[11px] italic text-text-muted"
-        data-testid="chunks-empty"
-      >
-        No chunks available for this file.
-      </div>
-      <ChunkTreeNode
-        v-for="chunk in node.chunks || []"
-        :key="chunk.id"
-        :chunk="chunk"
-        :file-path="node.path"
-        :level="level + 1"
-        :selected-node-id="selectedNodeId"
-        @click="onChunkClick"
-      />
-    </div>
-
-    <div v-if="!node.isDirectory && node.outlineStatus === 'ready' && !simpleMode && !chunksMode">
-      <div
-        v-if="!node.outlineNodes || node.outlineNodes.length === 0"
-        class="py-1 pl-8 text-[11px] italic text-text-muted"
-        data-testid="outline-empty"
-      >
-        No symbols available in this file.
-      </div>
-      <OutlineTreeNode
-        v-for="outlineNode in node.outlineNodes || []"
-        :key="outlineNode.id"
-        :node="outlineNode"
-        :file-path="node.path"
-        :level="level + 1"
-        :expanded="isOutlineNodeExpanded?.(outlineNode.id) ?? false"
-        :is-expanded="isOutlineNodeExpanded"
-        :selected-node-id="selectedNodeId"
-        @toggle="toggleOutlineNode"
-        @click="onNodeClick"
-      />
-    </div>
   </div>
 </template>

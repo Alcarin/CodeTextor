@@ -5,7 +5,8 @@ import { backend } from '../api/backend';
 import { FILE_INDEXED_EVENT } from '../constants/events';
 import type { FileTreeNode, OutlineNode } from '../types';
 import { useCurrentProject } from './useCurrentProject';
-import { findFileNode, useFileTreeExplorer } from './useFileTreeExplorer';
+import { expandToFile, findFileNode, useFileTreeExplorer } from './useFileTreeExplorer';
+import { useNavigation } from './useNavigation';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -19,8 +20,78 @@ function findOutlineNodeById(nodes: OutlineNode[] | undefined, id: string): Outl
   return null;
 }
 
+/**
+ * Finds the best matching outline node for a deep link target and returns the matched node
+ * along with all ancestor node IDs that need to be expanded for it to be visible in the tree.
+ */
+function findOutlineNodeWithAncestors(
+  nodes: OutlineNode[] | undefined,
+  symbolName?: string,
+  line?: number
+): { node: OutlineNode; ancestors: string[] } | null {
+  if (!nodes?.length) return null;
+
+  const findByName = (
+    list: OutlineNode[],
+    query: string,
+    ancestors: string[],
+    exact: boolean
+  ): { node: OutlineNode; ancestors: string[] } | null => {
+    for (const node of list) {
+      const matches = exact
+        ? node.name === query
+        : node.name === query || node.name.endsWith(`.${query}`) || query.endsWith(`.${node.name}`);
+      if (matches) return { node, ancestors };
+      if (node.children?.length) {
+        const found = findByName(node.children, query, [...ancestors, node.id], exact);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  if (symbolName) {
+    const exactMatch = findByName(nodes, symbolName, [], true);
+    if (exactMatch) return exactMatch;
+    const shortName = symbolName.split(/[.:]/).pop();
+    if (shortName) {
+      const suffixMatch = findByName(nodes, shortName, [], false);
+      if (suffixMatch) return suffixMatch;
+    }
+  }
+
+  if (line !== undefined) {
+    const findTightestByLine = (
+      list: OutlineNode[],
+      ancestors: string[]
+    ): { node: OutlineNode; ancestors: string[]; span: number } | null => {
+      let best: { node: OutlineNode; ancestors: string[]; span: number } | null = null;
+      for (const node of list) {
+        if (node.children?.length) {
+          const childBest = findTightestByLine(node.children, [...ancestors, node.id]);
+          if (childBest && (!best || childBest.span < best.span)) {
+            best = childBest;
+          }
+        }
+        if (line >= node.startLine && line <= node.endLine) {
+          const span = node.endLine - node.startLine;
+          if (!best || span < best.span) {
+            best = { node, ancestors, span };
+          }
+        }
+      }
+      return best;
+    };
+    const byLine = findTightestByLine(nodes, []);
+    if (byLine) return { node: byLine.node, ancestors: byLine.ancestors };
+  }
+
+  return null;
+}
+
 export function useOutlineView() {
   const { currentProject } = useCurrentProject();
+  const { consumeNavigationTarget } = useNavigation();
   const explorer = useFileTreeExplorer(currentProject);
 
   const outlineTimestamps = ref<Record<string, number>>({});
@@ -39,7 +110,6 @@ export function useOutlineView() {
     selectedFilePath.value = filePath;
     selectedNode.value = node;
     selectedNodeId.value = node.id;
-    bumpSelectedFileVersion(outlineTimestamps.value[filePath]);
   };
 
   const loadInitialTimestamps = async () => {
@@ -160,6 +230,29 @@ export function useOutlineView() {
 
       if (!projectId) return;
       await explorer.refreshFileTree();
+      const target = consumeNavigationTarget();
+      if (target) {
+        const targetNode = expandToFile(explorer.fileTree.value, target.filePath);
+        if (targetNode) {
+          selectedFilePath.value = targetNode.path;
+          selectedNode.value = null;
+          selectedNodeId.value = '';
+          bumpSelectedFileVersion(outlineTimestamps.value[targetNode.path]);
+          await handleFetchOutline(targetNode);
+          const matched = findOutlineNodeWithAncestors(
+            targetNode.outlineNodes,
+            target.symbolName,
+            target.line
+          );
+          if (matched) {
+            for (const ancestorId of matched.ancestors) {
+              explorer.expandedNodes.value.add(ancestorId);
+            }
+            selectedNode.value = matched.node;
+            selectedNodeId.value = matched.node.id;
+          }
+        }
+      }
       await loadInitialTimestamps();
       await explorer.checkForFileTreeChanges();
       await checkForOutlineUpdates();

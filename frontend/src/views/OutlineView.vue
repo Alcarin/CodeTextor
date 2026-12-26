@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { FolderTree } from '@lucide/vue';
+import FileExplorerLayout from '../components/FileExplorerLayout.vue';
 import FileTreeNode from '../components/FileTreeNode.vue';
 import OutlineContentViewer from '../components/OutlineContentViewer.vue';
-import { UiAlert, UiEmptyState, UiSpinner, UiSplitPane } from '../components/ui';
+import OutlineTreeNode from '../components/OutlineTreeNode.vue';
+import { UiEmptyState } from '../components/ui';
 import { useOutlineView } from '../composables/useOutlineView';
 
 const {
   currentProject,
   isLoadingTree,
   treeError,
-  fileTree,
+  filterQuery,
+  filteredFileTree,
   selectedFilePath,
   selectedFileVersion,
   selectedNode,
@@ -22,64 +25,63 @@ const {
 </script>
 
 <template>
-  <div class="h-full w-full overflow-hidden">
-    <UiSplitPane auto-save-id="codetextor-outline-split" :default-left-size="28" :min-left-size="16">
-      <template #left>
-        <div class="flex h-full flex-col bg-surface-sidebar">
-          <div class="border-b border-border-subtle px-3.5 py-2.5">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              File Outline
-            </h2>
+  <FileExplorerLayout
+    v-model:filter="filterQuery"
+    title="File Outline"
+    auto-save-id="codetextor-outline-split"
+    :is-loading="isLoadingTree"
+    :error="treeError"
+    :is-empty="filteredFileTree.length === 0"
+    :active-file-path="selectedFilePath"
+    :active-item-id="selectedNodeId"
+    empty-description="Index this project to browse its AST outline."
+  >
+    <template #empty-icon>
+      <FolderTree class="h-4 w-4" aria-hidden="true" />
+    </template>
+
+    <template #tree>
+      <FileTreeNode
+        v-for="fileNode in filteredFileTree"
+        :key="fileNode.path"
+        :node="fileNode"
+        :level="0"
+        :selected-file-path="selectedFilePath"
+        :on-expand-file="handleFetchOutline"
+      >
+        <template #file-children="{ node, level }">
+          <div
+            v-if="!node.outlineNodes || node.outlineNodes.length === 0"
+            class="py-1 pl-8 text-[11px] italic text-text-muted"
+            data-testid="outline-empty"
+          >
+            No symbols available in this file.
           </div>
-
-          <div class="flex-1 overflow-y-auto p-2">
-            <div v-if="isLoadingTree" class="flex items-center gap-2 p-3 text-xs text-text-secondary">
-              <UiSpinner size="xs" label="Loading file tree" />
-              <span>Loading file tree…</span>
-            </div>
-
-            <UiAlert v-else-if="treeError" variant="danger">{{ treeError }}</UiAlert>
-
-            <UiEmptyState
-              v-else-if="fileTree.length === 0"
-              title="No files found"
-              description="Index this project to browse its AST outline."
-              compact
-            >
-              <template #icon>
-                <FolderTree class="h-4 w-4" aria-hidden="true" />
-              </template>
-            </UiEmptyState>
-
-            <div v-else class="space-y-0.5">
-              <FileTreeNode
-                v-for="node in fileTree"
-                :key="node.path"
-                :node="node"
-                :level="0"
-                :fetch-outline="handleFetchOutline"
-                :is-outline-node-expanded="isExpanded"
-                :toggle-outline-node="toggleNode"
-                :on-node-click="handleNodeClick"
-                :selected-node-id="selectedNodeId"
-              />
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <template #right>
-        <div class="h-full overflow-hidden bg-surface-panel">
-          <OutlineContentViewer
-            v-if="currentProject"
-            :project-id="currentProject.id"
-            :file-path="selectedFilePath"
-            :file-version="selectedFileVersion"
-            :selected-node="selectedNode"
+          <OutlineTreeNode
+            v-for="outlineNode in node.outlineNodes || []"
+            :key="outlineNode.id"
+            :node="outlineNode"
+            :file-path="node.path"
+            :level="level"
+            :expanded="isExpanded(outlineNode.id)"
+            :is-expanded="isExpanded"
+            :selected-node-id="selectedNodeId"
+            @toggle="toggleNode"
+            @click="handleNodeClick"
           />
-          <UiEmptyState v-else title="Select a project" compact />
-        </div>
-      </template>
-    </UiSplitPane>
-  </div>
+        </template>
+      </FileTreeNode>
+    </template>
+
+    <template #content>
+      <OutlineContentViewer
+        v-if="currentProject"
+        :project-id="currentProject.id"
+        :file-path="selectedFilePath"
+        :file-version="selectedFileVersion"
+        :selected-node="selectedNode"
+      />
+      <UiEmptyState v-else title="Select a project" compact />
+    </template>
+  </FileExplorerLayout>
 </template>

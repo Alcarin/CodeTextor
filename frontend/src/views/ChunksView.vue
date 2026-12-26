@@ -1,164 +1,79 @@
 <script setup lang="ts">
 import { Blocks } from '@lucide/vue';
-import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { onBackendEvent } from '../api/events';
-import { backend } from '../api/backend';
 import ChunkContentViewer from '../components/ChunkContentViewer.vue';
+import ChunkTreeNode from '../components/ChunkTreeNode.vue';
+import FileExplorerLayout from '../components/FileExplorerLayout.vue';
 import FileTreeNode from '../components/FileTreeNode.vue';
-import { UiAlert, UiEmptyState, UiSpinner, UiSplitPane } from '../components/ui';
-import { useCurrentProject } from '../composables/useCurrentProject';
-import { findFileNode, useFileTreeExplorer } from '../composables/useFileTreeExplorer';
-import { FILE_INDEXED_EVENT } from '../constants/events';
-import type { Chunk, FileTreeNode as FileTreeNodeType } from '../types';
+import { UiEmptyState } from '../components/ui';
+import { useChunksView } from '../composables/useChunksView';
 
-const { currentProject } = useCurrentProject();
 const {
+  currentProject,
   isLoadingTree,
   treeError,
-  fileTree,
-  toggleNode,
-  isExpanded,
-  resetTree,
-  refreshFileTree,
-} = useFileTreeExplorer(currentProject);
-
-const selectedFilePath = ref('');
-const selectedChunk = ref<Chunk | null>(null);
-const selectedChunkId = ref('');
-let unsubscribeFileIndexed: (() => void) | null = null;
-
-const handleChunkClick = (filePath: string, chunk: Chunk) => {
-  selectedFilePath.value = filePath;
-  selectedChunk.value = chunk;
-  selectedChunkId.value = chunk.id;
-};
-
-const handleFetchChunks = async (node: FileTreeNodeType) => {
-  if (!currentProject.value) {
-    node.outlineStatus = 'error';
-    node.outlineError = 'Select a project before loading chunks';
-    return;
-  }
-  if (node.outlineStatus === 'ready') return;
-
-  node.outlineStatus = 'loading';
-  node.outlineError = '';
-  try {
-    node.chunks = await backend.getFileChunks(currentProject.value.id, node.path);
-    node.outlineStatus = 'ready';
-  } catch (error) {
-    node.outlineStatus = 'error';
-    node.outlineError = error instanceof Error ? error.message : 'Failed to load chunks';
-  }
-};
-
-const refreshChunksForFile = async (filePath: string) => {
-  if (!currentProject.value) return;
-  const node = findFileNode(fileTree.value, filePath);
-  if (!node || node.outlineStatus !== 'ready') return;
-
-  try {
-    const prev = selectedFilePath.value === filePath ? selectedChunk.value : null;
-    const chunks = await backend.getFileChunks(currentProject.value.id, node.path);
-    node.chunks = chunks;
-    if (selectedFilePath.value === filePath) {
-      const next =
-        (prev &&
-          (chunks.find((c) => c.id === prev.id) ??
-            chunks.find((c) => c.lineStart === prev.lineStart))) ??
-        chunks[0] ??
-        null;
-      selectedChunk.value = next;
-      selectedChunkId.value = next?.id ?? '';
-    }
-  } catch (error) {
-    console.error(`Failed to refresh chunks for ${filePath}:`, error);
-  }
-};
-
-watch(
-  () => currentProject.value?.id,
-  async (projectId) => {
-    resetTree();
-    selectedFilePath.value = '';
-    selectedChunk.value = null;
-    selectedChunkId.value = '';
-    if (projectId) await refreshFileTree();
-  },
-  { immediate: true }
-);
-
-onMounted(() => {
-  unsubscribeFileIndexed = onBackendEvent(FILE_INDEXED_EVENT, (payload: any) => {
-    if (!currentProject.value || payload?.projectId !== currentProject.value.id) return;
-    if (typeof payload?.filePath === 'string') refreshChunksForFile(payload.filePath);
-  });
-});
-
-onUnmounted(() => {
-  unsubscribeFileIndexed?.();
-});
+  filterQuery,
+  filteredFileTree,
+  selectedFilePath,
+  selectedChunk,
+  selectedChunkId,
+  handleChunkClick,
+  handleFetchChunks,
+} = useChunksView();
 </script>
 
 <template>
-  <div class="h-full w-full overflow-hidden">
-    <UiSplitPane auto-save-id="codetextor-chunks-split" :default-left-size="28" :min-left-size="16">
-      <template #left>
-        <div class="flex h-full flex-col bg-surface-sidebar">
-          <div class="border-b border-border-subtle px-3.5 py-2.5">
-            <h2 class="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Semantic Chunks
-            </h2>
+  <FileExplorerLayout
+    v-model:filter="filterQuery"
+    title="Semantic Chunks"
+    auto-save-id="codetextor-chunks-split"
+    :is-loading="isLoadingTree"
+    :error="treeError"
+    :is-empty="filteredFileTree.length === 0"
+    :active-file-path="selectedFilePath"
+    empty-description="Index this project to inspect extracted chunks."
+  >
+    <template #empty-icon>
+      <Blocks class="h-4 w-4" aria-hidden="true" />
+    </template>
+
+    <template #tree>
+      <FileTreeNode
+        v-for="fileNode in filteredFileTree"
+        :key="fileNode.path"
+        :node="fileNode"
+        :level="0"
+        :selected-file-path="selectedFilePath"
+        :on-expand-file="handleFetchChunks"
+      >
+        <template #file-children="{ node, level }">
+          <div
+            v-if="!node.chunks || node.chunks.length === 0"
+            class="py-1 pl-8 text-[11px] italic text-text-muted"
+            data-testid="chunks-empty"
+          >
+            No chunks available for this file.
           </div>
-
-          <div class="flex-1 overflow-y-auto p-2">
-            <div v-if="isLoadingTree" class="flex items-center gap-2 p-3 text-xs text-text-secondary">
-              <UiSpinner size="xs" label="Loading file tree" />
-              <span>Loading file tree…</span>
-            </div>
-
-            <UiAlert v-else-if="treeError" variant="danger">{{ treeError }}</UiAlert>
-
-            <UiEmptyState
-              v-else-if="fileTree.length === 0"
-              title="No files found"
-              description="Index this project to inspect extracted chunks."
-              compact
-            >
-              <template #icon>
-                <Blocks class="h-4 w-4" aria-hidden="true" />
-              </template>
-            </UiEmptyState>
-
-            <div v-else class="space-y-0.5">
-              <FileTreeNode
-                v-for="node in fileTree"
-                :key="node.path"
-                :node="node"
-                :level="0"
-                :fetch-outline="handleFetchChunks"
-                :is-outline-node-expanded="isExpanded"
-                :toggle-outline-node="toggleNode"
-                :on-chunk-click="handleChunkClick"
-                :selected-node-id="selectedChunkId"
-                :chunks-mode="true"
-              />
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <template #right>
-        <div class="h-full overflow-hidden bg-surface-panel">
-          <ChunkContentViewer
-            v-if="currentProject"
-            :project-id="currentProject.id"
-            :file-path="selectedFilePath"
-            :selected-chunk="selectedChunk"
+          <ChunkTreeNode
+            v-for="chunk in node.chunks || []"
+            :key="chunk.id"
+            :chunk="chunk"
+            :file-path="node.path"
+            :level="level"
+            :selected-node-id="selectedChunkId"
+            @click="handleChunkClick"
           />
-          <UiEmptyState v-else title="Select a project" compact />
-        </div>
-      </template>
-    </UiSplitPane>
-  </div>
+        </template>
+      </FileTreeNode>
+    </template>
+
+    <template #content>
+      <ChunkContentViewer
+        v-if="currentProject"
+        :project-id="currentProject.id"
+        :file-path="selectedFilePath"
+        :selected-chunk="selectedChunk"
+      />
+      <UiEmptyState v-else title="Select a project" compact />
+    </template>
+  </FileExplorerLayout>
 </template>

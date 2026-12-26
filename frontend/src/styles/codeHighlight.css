@@ -1,0 +1,53 @@
+/**
+ * Syntax highlighting token mapping for highlight.js.
+ * Uses only semantic tokens defined in tokens.css to stay aligned with the dark theme.
+ */
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta,
+.hljs-doctag {
+  color: var(--color-accent-hover);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-variable {
+  color: var(--color-success-text);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-attr {
+  color: var(--color-warning-text);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-name,
+.hljs-built_in,
+.hljs-type,
+.hljs-class .hljs-title {
+  color: var(--color-info-text);
+}
+
+.hljs-deletion,
+.hljs-variable.language_ {
+  color: var(--color-danger-text);
+}
+
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--color-text-secondary);
+}

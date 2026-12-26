@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 import { backend } from '../api/backend';
 import type { FilePreview, FileTreeNode, Project } from '../types';
 
@@ -70,6 +70,60 @@ export function findFileNode(nodes: FileTreeNode[], path: string): FileTreeNode 
   return null;
 }
 
+export function normalizeTreePath(path: string): string {
+  return path.replace(/\\\\/g, '/').replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+/**
+ * Expands all ancestor directories along the path to the target file and expands the file node itself.
+ * Returns the matched file node, or null if not present in the tree.
+ */
+export function expandToFile(nodes: FileTreeNode[], targetPath: string): FileTreeNode | null {
+  const normalized = normalizeTreePath(targetPath);
+  for (const node of nodes) {
+    if (!node.isDirectory && node.path === normalized) {
+      node.expanded = true;
+      return node;
+    }
+    if (node.isDirectory && node.children.length > 0) {
+      const found = expandToFile(node.children, normalized);
+      if (found) {
+        node.expanded = true;
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns a filtered view of the tree keeping files whose relative path matches the query
+ * and their ancestor directories (reusing the original node references so expansion/outline state persists).
+ */
+export function filterFileTree(nodes: FileTreeNode[], rawQuery: string): FileTreeNode[] {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return nodes;
+
+  const result: FileTreeNode[] = [];
+  for (const node of nodes) {
+    if (!node.isDirectory) {
+      if (node.path.toLowerCase().includes(query) || node.name.toLowerCase().includes(query)) {
+        result.push(node);
+      }
+      continue;
+    }
+    const filteredChildren = filterFileTree(node.children, query);
+    if (filteredChildren.length > 0) {
+      result.push({
+        ...node,
+        expanded: true,
+        children: filteredChildren,
+      });
+    }
+  }
+  return result;
+}
+
 function collectFilePaths(nodes: FileTreeNode[], acc = new Set<string>()): Set<string> {
   for (const node of nodes) {
     if (!node.isDirectory) acc.add(node.path);
@@ -82,6 +136,8 @@ export function useFileTreeExplorer(currentProject: Ref<Project | null>) {
   const isLoadingTree = ref(false);
   const treeError = ref('');
   const fileTree = ref<FileTreeNode[]>([]);
+  const filterQuery = ref('');
+  const filteredFileTree = computed(() => filterFileTree(fileTree.value, filterQuery.value));
   const expandedNodes = ref<Set<string>>(new Set());
 
   const toggleNode = (nodeId: string) => {
@@ -151,6 +207,8 @@ export function useFileTreeExplorer(currentProject: Ref<Project | null>) {
     isLoadingTree,
     treeError,
     fileTree,
+    filterQuery,
+    filteredFileTree,
     expandedNodes,
     toggleNode,
     isExpanded,

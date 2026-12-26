@@ -67,6 +67,7 @@ const handleClick = () => {
 <template>
   <div class="tree-node">
     <div
+      :data-outline-node-id="node.id"
       :class="[
         'flex cursor-pointer items-center justify-between gap-2 rounded-xs pr-2 py-1 text-xs transition-colors',
         isSelected
