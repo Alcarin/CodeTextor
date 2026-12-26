@@ -21,6 +21,12 @@ func NewLinkerService() *LinkerService {
 
 // ResolveUsages iterates through all unresolved symbol usages in a project and attempts to link them.
 func (s *LinkerService) ResolveUsages(projectID string, vs *store.VectorStore) error {
+	return s.ResolveUsagesWithProgress(projectID, vs, nil)
+}
+
+// ResolveUsagesWithProgress resolves all unresolved symbol usages in a project while
+// reporting progress periodically without building an unbounded in-memory symbol cache.
+func (s *LinkerService) ResolveUsagesWithProgress(projectID string, vs *store.VectorStore, onProgress func(processed, total int)) error {
 	log.Printf("Starting symbol resolution (Linking) for project %s", projectID)
 
 	usages, err := vs.ListUnresolvedUsages()
@@ -28,27 +34,39 @@ func (s *LinkerService) ResolveUsages(projectID string, vs *store.VectorStore) e
 		return fmt.Errorf("failed to list unresolved usages: %w", err)
 	}
 
-	if len(usages) == 0 {
+	total := len(usages)
+	if total == 0 {
 		log.Printf("No unresolved usages found for project %s", projectID)
 		return nil
+	}
+
+	if onProgress != nil {
+		onProgress(0, total)
+	}
+
+	reportStep := total / 100
+	if reportStep < 50 {
+		reportStep = 50
 	}
 
 	resolvedCount := 0
 	virtualCount := 0
 	updates := make(map[int64]string)
 
-	for _, u := range usages {
+	for idx, u := range usages {
 		targetID, isVirtual, err := s.resolveTarget(u, vs)
 		if err != nil {
 			log.Printf("Warning: failed to resolve usage %d: %v", u.ID, err)
-			continue
-		}
-
-		if targetID != "" {
+		} else if targetID != "" {
 			updates[u.ID] = targetID
 			if isVirtual {
 				virtualCount++
 			}
+		}
+
+		processed := idx + 1
+		if onProgress != nil && (processed%reportStep == 0 || processed == total) {
+			onProgress(processed, total)
 		}
 	}
 

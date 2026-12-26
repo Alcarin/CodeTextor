@@ -232,6 +232,12 @@ func (i *Indexer) setProgressCurrentFile(filePath string) {
 	i.progress.CurrentFile = filePath
 }
 
+func (i *Indexer) setLinkingProgress(processed, total int32) {
+	atomic.StoreInt32(&i.progress.LinkingProcessed, processed)
+	atomic.StoreInt32(&i.progress.LinkingTotal, total)
+	i.emitStatusUpdate()
+}
+
 func (i *Indexer) setProgressError(err string) {
 	i.progressMu.Lock()
 	i.progress.Error = err
@@ -244,11 +250,13 @@ func (i *Indexer) GetProgress() models.IndexingProgress {
 	defer i.progressMu.RUnlock()
 	
 	return models.IndexingProgress{
-		TotalFiles:     atomic.LoadInt32(&i.progress.TotalFiles),
-		ProcessedFiles: atomic.LoadInt32(&i.progress.ProcessedFiles),
-		CurrentFile:    i.progress.CurrentFile,
-		Status:         i.progress.Status,
-		Error:          i.progress.Error,
+		TotalFiles:       atomic.LoadInt32(&i.progress.TotalFiles),
+		ProcessedFiles:   atomic.LoadInt32(&i.progress.ProcessedFiles),
+		LinkingTotal:     atomic.LoadInt32(&i.progress.LinkingTotal),
+		LinkingProcessed: atomic.LoadInt32(&i.progress.LinkingProcessed),
+		CurrentFile:      i.progress.CurrentFile,
+		Status:           i.progress.Status,
+		Error:            i.progress.Error,
 	}
 }
 
@@ -530,7 +538,10 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 		i.project.Name, scanElapsed.Round(time.Millisecond), atomic.LoadInt32(&i.progress.ProcessedFiles), embeddedChunks, chunksPerSec, i.getProgressError())
 
 	if i.OnInitialScanComplete != nil {
+		i.setProgressStatus(models.IndexingStatusLinking)
 		i.OnInitialScanComplete()
+		atomic.StoreInt32(&i.progress.LinkingProcessed, 0)
+		atomic.StoreInt32(&i.progress.LinkingTotal, 0)
 	}
 
 	if i.project.Config.ContinuousIndexing {
@@ -1031,12 +1042,14 @@ func (i *Indexer) emitStatusUpdate() {
 
 	progress := i.GetProgress()
 	i.eventEmitter("project:status", map[string]interface{}{
-		"projectId":      i.project.ID,
-		"totalFiles":     progress.TotalFiles,
-		"processedFiles": progress.ProcessedFiles,
-		"currentFile":    progress.CurrentFile,
-		"status":         progress.Status,
-		"error":          progress.Error,
+		"projectId":        i.project.ID,
+		"totalFiles":       progress.TotalFiles,
+		"processedFiles":   progress.ProcessedFiles,
+		"linkingTotal":     progress.LinkingTotal,
+		"linkingProcessed": progress.LinkingProcessed,
+		"currentFile":      progress.CurrentFile,
+		"status":           progress.Status,
+		"error":            progress.Error,
 	})
 }
 

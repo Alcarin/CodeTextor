@@ -4,7 +4,6 @@ import (
 	"CodeTextor/backend/internal/store"
 	"CodeTextor/backend/pkg/models"
 	"CodeTextor/backend/pkg/utils"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -13,7 +12,7 @@ import (
 func TestLinkerService_ResolveUsages(t *testing.T) {
 	// Setup temp directory for DB
 	tmpDir := t.TempDir()
-	os.Setenv("CODETEXTOR_INDEXES_DIR", tmpDir)
+	t.Setenv("CODETEXTOR_INDEXES_DIR", tmpDir)
 
 	projectID := "test-linker"
 	vs, err := store.NewVectorStore(projectID, projectID)

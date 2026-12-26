@@ -85,9 +85,16 @@ func GetAppDataDir() (string, error) {
 }
 
 // GetIndexesDir returns the directory where project index databases are stored.
-// Returns: <AppDataDir>/indexes/
+// Returns: CODETEXTOR_INDEXES_DIR if set, otherwise <AppDataDir>/indexes/.
 // Creates the directory if it doesn't exist.
 func GetIndexesDir() (string, error) {
+	if envDir := os.Getenv("CODETEXTOR_INDEXES_DIR"); envDir != "" {
+		if err := os.MkdirAll(envDir, 0755); err != nil {
+			return "", err
+		}
+		return envDir, nil
+	}
+
 	appDir, err := GetAppDataDir()
 	if err != nil {
 		return "", err

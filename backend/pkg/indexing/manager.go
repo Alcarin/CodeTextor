@@ -36,7 +36,7 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		// This prevents frontend "refresh" calls from killing a running indexer.
 		// Only stop if we specifically want to re-index (which is handled by StopIndexer calls before StartIndexer in ReindexProject).
 		status := existingIndexer.GetProgress().Status
-		if status == models.IndexingStatusIndexing || status == models.IndexingStatusIdle {
+		if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusIdle {
 			return nil
 		}
 		// Otherwise, stop it normally (e.g. if it's in Error or somehow stuck)
@@ -111,12 +111,24 @@ func (m *Manager) GetIndexingProgress(projectID string) (models.IndexingProgress
 	// but let's be consistent and return a copy.
 	p := progress.(*models.IndexingProgress)
 	return models.IndexingProgress{
-		TotalFiles:     atomic.LoadInt32(&p.TotalFiles),
-		ProcessedFiles: atomic.LoadInt32(&p.ProcessedFiles),
-		CurrentFile:    p.CurrentFile,
-		Status:         p.Status,
-		Error:          p.Error,
+		TotalFiles:       atomic.LoadInt32(&p.TotalFiles),
+		ProcessedFiles:   atomic.LoadInt32(&p.ProcessedFiles),
+		LinkingTotal:     atomic.LoadInt32(&p.LinkingTotal),
+		LinkingProcessed: atomic.LoadInt32(&p.LinkingProcessed),
+		CurrentFile:      p.CurrentFile,
+		Status:           p.Status,
+		Error:            p.Error,
 	}, true
+}
+
+// SetLinkingProgress updates the symbol linking progress for an active project indexer.
+func (m *Manager) SetLinkingProgress(projectID string, processed, total int32) {
+	m.mu.Lock()
+	indexer, exists := m.projectIndexers[projectID]
+	m.mu.Unlock()
+	if exists {
+		indexer.setLinkingProgress(processed, total)
+	}
 }
 
 // IsProjectIndexing returns true if an indexer is currently active for the given project.

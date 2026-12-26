@@ -171,6 +171,8 @@ const (
 	IndexingStatusIdle IndexingStatus = "idle"
 	// IndexingStatusIndexing indicates the indexer is actively processing files.
 	IndexingStatusIndexing IndexingStatus = "indexing"
+	// IndexingStatusLinking indicates the indexer is resolving symbol usages after the initial scan.
+	IndexingStatusLinking IndexingStatus = "linking"
 	// IndexingStatusCompleted indicates the indexer has finished a run.
 	IndexingStatusCompleted IndexingStatus = "completed"
 	// IndexingStatusError indicates the indexer stopped due to an error.
@@ -179,11 +181,13 @@ const (
 
 // IndexingProgress represents the current state of an indexing operation.
 type IndexingProgress struct {
-	TotalFiles     int32          `json:"totalFiles"`
-	ProcessedFiles int32          `json:"processedFiles"`
-	CurrentFile    string         `json:"currentFile"`
-	Status         IndexingStatus `json:"status"` // e.g., "idle", "indexing", "completed", "error"
-	Error          string         `json:"error,omitempty"`
+	TotalFiles       int32          `json:"totalFiles"`
+	ProcessedFiles   int32          `json:"processedFiles"`
+	LinkingTotal     int32          `json:"linkingTotal,omitempty"`
+	LinkingProcessed int32          `json:"linkingProcessed,omitempty"`
+	CurrentFile      string         `json:"currentFile"`
+	Status           IndexingStatus `json:"status"` // e.g., "idle", "indexing", "linking", "completed", "error"
+	Error            string         `json:"error,omitempty"`
 }
 
 // ProjectSummary provides a structural overview of the project for AI understanding.

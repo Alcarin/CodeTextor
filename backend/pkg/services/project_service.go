@@ -885,7 +885,9 @@ func (s *ProjectService) StartIndexing(projectID string) error {
 	}
 
 	onInitialScanComplete := func() {
-		if err := s.linkerService.ResolveUsages(project.ID, vectorStore); err != nil {
+		if err := s.linkerService.ResolveUsagesWithProgress(project.ID, vectorStore, func(processed, total int) {
+			s.indexerManager.SetLinkingProgress(project.ID, int32(processed), int32(total))
+		}); err != nil {
 			log.Printf("Warning: linker failed for project %s: %v", project.ID, err)
 		}
 	}
@@ -967,7 +969,9 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 	}
 
 	onInitialScanComplete := func() {
-		if err := s.linkerService.ResolveUsages(projectID, vectorStore); err != nil {
+		if err := s.linkerService.ResolveUsagesWithProgress(projectID, vectorStore, func(processed, total int) {
+			s.indexerManager.SetLinkingProgress(projectID, int32(processed), int32(total))
+		}); err != nil {
 			log.Printf("Warning: linker failed for project %s: %v", projectID, err)
 		}
 		log.Printf("Bulk linking completed for reindexed project %s", projectID)
@@ -2591,8 +2595,10 @@ func (s *ProjectService) GetProjectStats(projectID string) (*models.ProjectStats
 	// Check if the project is currently indexing or has recent progress in RAM
 	progress, found := s.indexerManager.GetIndexingProgress(projectID)
 	if found {
-		stats.IsIndexing = progress.Status == models.IndexingStatusIndexing
-		if progress.TotalFiles > 0 {
+		stats.IsIndexing = progress.Status == models.IndexingStatusIndexing || progress.Status == models.IndexingStatusLinking
+		if progress.Status == models.IndexingStatusLinking && progress.LinkingTotal > 0 {
+			stats.IndexingProgress = float64(progress.LinkingProcessed) / float64(progress.LinkingTotal)
+		} else if progress.TotalFiles > 0 {
 			stats.IndexingProgress = float64(progress.ProcessedFiles) / float64(progress.TotalFiles)
 		}
 	} else {
@@ -2699,8 +2705,12 @@ func (s *ProjectService) GetAllProjectsStats() (*models.ProjectStats, error) {
 	// Check if any project is currently indexing
 	for _, project := range projects {
 		progress, found := s.indexerManager.GetIndexingProgress(project.ID)
-		if found && progress.Status == models.IndexingStatusIndexing {
+		if found && (progress.Status == models.IndexingStatusIndexing || progress.Status == models.IndexingStatusLinking) {
 			cumulativeStats.IsIndexing = true
+			if progress.Status == models.IndexingStatusLinking && progress.LinkingTotal > 0 {
+				cumulativeStats.IndexingProgress = float64(progress.LinkingProcessed) / float64(progress.LinkingTotal)
+				break
+			}
 			// Calculate overall indexing progress (weighted average across projects)
 			if progress.TotalFiles > 0 {
 				projectProgress := float64(progress.ProcessedFiles) / float64(progress.TotalFiles)

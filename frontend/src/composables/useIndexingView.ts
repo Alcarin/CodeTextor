@@ -32,12 +32,20 @@ export function useIndexingView() {
   const isReindexing = ref(false);
   let progressEventOff: (() => void) | null = null;
 
-  const isIndexing = computed(() => progress.value.status === 'indexing');
-  const progressPercentage = computed(() =>
-    progress.value.totalFiles === 0
-      ? 0
-      : Math.round((progress.value.processedFiles / progress.value.totalFiles) * 100)
+  const isLinking = computed(() => progress.value.status === 'linking');
+  const isIndexing = computed(
+    () => progress.value.status === 'indexing' || progress.value.status === 'linking'
   );
+  const progressPercentage = computed(() => {
+    if (isLinking.value) {
+      const total = progress.value.linkingTotal ?? 0;
+      if (total <= 0) return 0;
+      return Math.round(((progress.value.linkingProcessed ?? 0) / total) * 100);
+    }
+    return progress.value.totalFiles === 0
+      ? 0
+      : Math.round((progress.value.processedFiles / progress.value.totalFiles) * 100);
+  });
   const hasCurrentProject = computed(() => currentProject.value !== null);
   const includePathsCount = computed(() => currentProject.value?.config.includePaths?.length || 0);
   const excludePathsCount = computed(() => currentProject.value?.config.excludePatterns?.length || 0);
@@ -181,6 +189,8 @@ export function useIndexingView() {
       progress.value = {
         totalFiles: payload.totalFiles,
         processedFiles: payload.processedFiles,
+        linkingTotal: payload.linkingTotal,
+        linkingProcessed: payload.linkingProcessed,
         currentFile: payload.currentFile || '',
         status: payload.status,
         error: payload.error,

@@ -29,7 +29,9 @@ export type MCPServerConfigDTO = Omit<models.MCPServerConfig, 'protocol'> & {
 }
 
 export type IndexingProgressDTO = Omit<models.IndexingProgress, 'status'> & {
-  status: models.IndexingStatus | 'idle' | 'indexing' | 'completed' | 'error'
+  status: models.IndexingStatus | 'idle' | 'indexing' | 'linking' | 'completed' | 'error'
+  linkingTotal?: number
+  linkingProcessed?: number
 }
 
 const toBackendConfig = (config: ProjectConfigInput): models.ProjectConfig => config

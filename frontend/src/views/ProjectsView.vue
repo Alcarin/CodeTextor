@@ -89,7 +89,7 @@ onMounted(() => {
     const p = projects.value.find((prj) => prj.id === payload.projectId);
     if (!p) return;
 
-    p.isIndexing = payload.status === 'indexing';
+    p.isIndexing = payload.status === 'indexing' || payload.status === 'linking';
     if (!p.stats) {
       p.stats = {
         totalFiles: payload.totalFiles,

@@ -242,10 +242,12 @@ export interface IndexedFile {
 export interface IndexingProgress {
     "totalFiles": number;
     "processedFiles": number;
+    "linkingTotal"?: number;
+    "linkingProcessed"?: number;
     "currentFile": string;
 
     /**
-     * e.g., "idle", "indexing", "completed", "error"
+     * e.g., "idle", "indexing", "linking", "completed", "error"
      */
     "status": IndexingStatus;
     "error"?: string;
@@ -270,6 +272,11 @@ export enum IndexingStatus {
      * IndexingStatusIndexing indicates the indexer is actively processing files.
      */
     IndexingStatusIndexing = "indexing",
+
+    /**
+     * IndexingStatusLinking indicates the indexer is resolving symbol usages after the initial scan.
+     */
+    IndexingStatusLinking = "linking",
 
     /**
      * IndexingStatusCompleted indicates the indexer has finished a run.

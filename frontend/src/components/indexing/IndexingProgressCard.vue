@@ -30,10 +30,10 @@ const emit = defineEmits<{
               :variant="
                 progress.status === 'error'
                   ? 'danger'
-                  : isIndexing
-                    ? 'warning'
-                    : progress.status === 'completed'
-                      ? 'success'
+                  : progress.status === 'linking' || progress.status === 'completed'
+                    ? 'success'
+                    : isIndexing
+                      ? 'warning'
                       : 'neutral'
               "
               size="sm"
@@ -57,17 +57,39 @@ const emit = defineEmits<{
 
       <UiProgressBar
         :value="progressPercentage"
-        :variant="progress.status === 'error' ? 'danger' : isIndexing ? 'warning' : 'accent'"
+        :indeterminate="progress.status === 'linking' && (progress.linkingTotal ?? 0) === 0"
+        :variant="
+          progress.status === 'error'
+            ? 'danger'
+            : progress.status === 'linking'
+              ? 'success'
+              : isIndexing
+                ? 'warning'
+                : 'accent'
+        "
       />
 
       <div class="global-progress-meta flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-        <div v-if="progress.totalFiles > 0" class="flex items-center gap-3 font-mono">
+        <div
+          v-if="progress.status === 'linking' && (progress.linkingTotal ?? 0) > 0"
+          class="flex items-center gap-3 font-mono"
+        >
+          <span class="text-text-primary">{{ progressPercentage }}% complete</span>
+          <span>{{ progress.linkingProcessed ?? 0 }} / {{ progress.linkingTotal }} symbols</span>
+        </div>
+        <div v-else-if="progress.totalFiles > 0" class="flex items-center gap-3 font-mono">
           <span class="text-text-primary">{{ progressPercentage }}% complete</span>
           <span>{{ progress.processedFiles }} / {{ progress.totalFiles }} files</span>
         </div>
         <span v-else class="text-text-muted">Awaiting first indexing run</span>
 
-        <span v-if="isIndexing && progress.currentFile" class="truncate font-mono text-text-muted">
+        <span
+          v-if="progress.status === 'linking'"
+          class="truncate font-mono text-text-muted"
+        >
+          Resolving symbol references...
+        </span>
+        <span v-else-if="isIndexing && progress.currentFile" class="truncate font-mono text-text-muted">
           Last indexed: {{ progress.currentFile }}
         </span>
       </div>

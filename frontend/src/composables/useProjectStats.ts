@@ -85,14 +85,15 @@ export function useProjectStats() {
       if (!payload?.projectId || !currentProject.value) return;
       if (payload.projectId !== currentProject.value.id) return;
 
-      isLiveIndexing.value = payload.status === 'indexing';
+      const isActive = payload.status === 'indexing' || payload.status === 'linking';
+      isLiveIndexing.value = isActive;
       liveProgress.value = {
         processedFiles: payload.processedFiles ?? 0,
         totalFiles: payload.totalFiles ?? 0,
         currentFile: payload.currentFile ?? '',
       };
 
-      if (payload.status === 'indexing') {
+      if (isActive) {
         scheduleLiveRefresh();
       } else if (payload.status === 'completed') {
         if (scheduledTimer) {
