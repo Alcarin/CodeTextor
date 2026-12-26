@@ -7,6 +7,7 @@ import {
   Plug,
   Search,
   Settings,
+  SlidersHorizontal,
   X,
   Zap,
 } from '@lucide/vue';
@@ -33,11 +34,13 @@ const projectItems: NavItem[] = [
   { view: 'chunks', label: 'Chunks', icon: Blocks },
   { view: 'stats', label: 'Stats', icon: BarChart3 },
   { view: 'mcp', label: 'MCP Connect', icon: Plug },
+  { view: 'project-form', label: 'Project Settings', icon: SlidersHorizontal },
 ];
 
 const props = defineProps<{
   currentProject: Project | null;
   currentView: ViewName;
+  projectFormTarget?: Project | null;
   mobileOpen: boolean;
 }>();
 
@@ -52,9 +55,15 @@ onKeyStroke('Escape', () => {
   }
 });
 
-const isActive = (view: ViewName) =>
-  props.currentView === view ||
-  (view === 'projects' && props.currentView === 'project-form');
+const isActive = (view: ViewName) => {
+  const editingActiveProject =
+    props.currentView === 'project-form' &&
+    Boolean(props.currentProject && props.projectFormTarget?.id === props.currentProject.id);
+
+  if (view === 'project-form') return editingActiveProject;
+  if (view === 'projects') return props.currentView === 'projects' || (props.currentView === 'project-form' && !editingActiveProject);
+  return props.currentView === view;
+};
 
 function handleNavigate(view: ViewName) {
   emit('navigate', view);

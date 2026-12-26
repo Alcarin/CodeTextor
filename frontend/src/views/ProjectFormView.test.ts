@@ -21,8 +21,8 @@ vi.mock('../api/backend', () => ({
 
 describe('ProjectFormView.vue', () => {
   const mockEmbeddingModels = [
-    { id: 'm1', displayName: 'Model 1', backend: 'onnx', dimension: 384 },
-    { id: 'm2', displayName: 'Model 2', backend: 'openai', dimension: 1536 },
+    { id: 'm1', displayName: 'Model 1', backend: 'onnx', dimension: 384, codeQuality: 'Good' },
+    { id: 'm2', displayName: 'llama.cpp - Model 2', backend: 'llamacpp', dimension: 768, codeQuality: 'Excellent' },
   ];
 
   const navigateToMock = vi.fn();
@@ -45,7 +45,7 @@ describe('ProjectFormView.vue', () => {
       autoExcludeHidden: true,
       rootPath: '/test',
       includePaths: ['.'],
-      excludePatterns: [],
+      excludePatterns: [] as string[],
       fileExtensions: [],
       chunkSizeMin: 500,
       chunkSizeMax: 2000,
@@ -125,9 +125,31 @@ describe('ProjectFormView.vue', () => {
     expect(sectionHeaders).toContain('Indexing Configuration');
     expect(sectionHeaders).toContain('Indexing Scope');
 
-    const options = wrapper.get('select#embedding-model').findAll('option');
-    expect(options).toHaveLength(2);
-    expect(options[0].text()).toContain('Model 1');
+    const trigger = wrapper.get('#embedding-model');
+    expect(trigger.text()).toContain('ONNX');
+    expect(trigger.text()).toContain('Model 1');
+    expect(trigger.text()).toContain('Good');
+    expect(trigger.text()).toContain('384d');
+    expect(wrapper.text()).toContain('(project root)');
+  });
+
+  it('groups embedding models by backend (llama.cpp vs ONNX) inside the dropdown', async () => {
+    projectFormTargetRef.value = createMockProject();
+    const wrapper = mount(ProjectFormView, { attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get('#embedding-model').trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+
+    const bodyText = document.body.textContent || '';
+    expect(bodyText).toContain('llama.cpp');
+    expect(bodyText).toContain('GGUF Runtime');
+    expect(bodyText).toContain('ONNX Runtime');
+    expect(bodyText).toContain('Local ONNX');
+    expect(bodyText).toContain('Model 2');
+    expect(bodyText).toContain('Excellent');
+
+    wrapper.unmount();
   });
 
   it('returns to the previous view when Cancel is clicked', async () => {
@@ -141,5 +163,43 @@ describe('ProjectFormView.vue', () => {
 
     expect(navigateToMock).toHaveBeenCalledWith('indexing');
     expect(projectFormTargetRef.value).toBeNull();
+  });
+
+  it('filters, toggles layout, adds comma-separated excludes, and removes the filtered item accurately', async () => {
+    const project = createMockProject();
+    project.config.excludePatterns = [
+      '**/node_modules',
+      '**/.git',
+      'dist/**',
+      'build/**',
+      '*.log',
+      'coverage/**',
+    ];
+    projectFormTargetRef.value = project;
+    const wrapper = mount(ProjectFormView);
+    await flushPromises();
+
+    // Filter appears when there are more than 5 exclude patterns
+    const filterInput = wrapper.get('input[aria-label="Filter exclude patterns"]');
+    await filterInput.setValue('dist');
+    expect(wrapper.text()).toContain('1 / 6');
+
+    // Remove the filtered item ('dist/**' at original index 2)
+    await wrapper.get('button[aria-label="Remove exclude pattern"]').trigger('click');
+    await filterInput.setValue('');
+    expect(wrapper.text()).not.toContain('dist/**');
+    expect(wrapper.text()).toContain('build/**');
+
+    // Toggle layout to list and back to tags
+    const listToggle = wrapper.get('button[aria-label="Show patterns as list"]');
+    await listToggle.trigger('click');
+    expect(listToggle.attributes('aria-pressed')).toBe('true');
+
+    // Add comma-separated exclude patterns
+    const addInput = wrapper.get('input#exclude-pattern-input');
+    await addInput.setValue('*.tmp, .env.*');
+    await addInput.trigger('keydown.enter');
+    expect(wrapper.text()).toContain('*.tmp');
+    expect(wrapper.text()).toContain('.env.*');
   });
 });

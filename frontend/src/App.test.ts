@@ -49,6 +49,7 @@ describe('App.vue', () => {
   const currentViewRef = ref<any>('projects');
   const navigateToMock = vi.fn((view) => { currentViewRef.value = view; });
   const openSettingsMock = vi.fn(() => { currentViewRef.value = 'settings'; });
+  const openProjectFormMock = vi.fn(() => { currentViewRef.value = 'project-form'; });
 
   beforeEach(() => {
     currentProjectRef.value = null;
@@ -72,7 +73,7 @@ describe('App.vue', () => {
       targetFilePath: computed(() => null),
       navigateTo: navigateToMock,
       openSettings: openSettingsMock,
-      openProjectForm: vi.fn(),
+      openProjectForm: openProjectFormMock,
       openFileInOutline: vi.fn(),
       openFileInChunks: vi.fn(),
       consumeNavigationTarget: vi.fn().mockReturnValue(null),
@@ -81,6 +82,7 @@ describe('App.vue', () => {
     });
     navigateToMock.mockClear();
     openSettingsMock.mockClear();
+    openProjectFormMock.mockClear();
   });
 
   const mountComponent = () => mount(App, {
@@ -124,6 +126,7 @@ describe('App.vue', () => {
     expect(sidebarButtons).not.toContain('MCP Connect');
     expect(sidebarButtons).not.toContain('Search');
     expect(sidebarButtons).not.toContain('Indexing');
+    expect(sidebarButtons).not.toContain('Project Settings');
     expect(wrapper.find('.app-sidebar').text()).toContain('Select a project');
   });
 
@@ -142,6 +145,11 @@ describe('App.vue', () => {
 
     const mcpButton = wrapper.findAll('.app-sidebar button').find(b => b.text().includes('MCP Connect'));
     expect(mcpButton).toBeDefined();
+
+    const projectSettingsButton = wrapper.findAll('.app-sidebar button').find(b => b.text().includes('Project Settings'));
+    expect(projectSettingsButton).toBeDefined();
+    await projectSettingsButton!.trigger('click');
+    expect(openProjectFormMock).toHaveBeenCalledWith(currentProjectRef.value);
   });
 
   it('opens global MCP settings when footer MCP status is clicked', async () => {

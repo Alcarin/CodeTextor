@@ -20,7 +20,7 @@ import SearchView from './views/SearchView.vue';
 import SettingsView from './views/SettingsView.vue';
 import StatsView from './views/StatsView.vue';
 
-const { currentView, projectFormTarget, navigateTo, openSettings } = useNavigation();
+const { currentView, projectFormTarget, navigateTo, openSettings, openProjectForm } = useNavigation();
 const { currentProject, loadCurrentProject } = useCurrentProject();
 
 const projectStats = ref<ProjectStats | null>(null);
@@ -52,6 +52,12 @@ const isNavigationAllowed = (view: ViewName): boolean =>
   currentProject.value !== null;
 
 const handleNavigate = (view: ViewName) => {
+  if (view === 'project-form') {
+    if (currentProject.value) {
+      openProjectForm(currentProject.value);
+    }
+    return;
+  }
   if (isNavigationAllowed(view)) {
     navigateTo(view);
   }
@@ -116,6 +122,7 @@ onUnmounted(() => {
       <AppSidebar
         :current-project="currentProject"
         :current-view="currentView"
+        :project-form-target="projectFormTarget"
         :mobile-open="mobileMenuOpen"
         @navigate="handleNavigate"
         @close-mobile="mobileMenuOpen = false"
