@@ -78,6 +78,13 @@ export function GetAppVersion(): $CancellablePromise<string> {
 }
 
 /**
+ * GetDirectoryBreakdown returns aggregated metrics for direct children under a directory prefix.
+ */
+export function GetDirectoryBreakdown(projectID: string, prefix: string): $CancellablePromise<models$0.DirectoryStat[] | null> {
+    return $Call.ByID(195411853, projectID, prefix);
+}
+
+/**
  * GetEmbeddingCapabilities exposes runtime availability to the frontend.
  */
 export function GetEmbeddingCapabilities(): $CancellablePromise<models$0.EmbeddingCapabilities | null> {
@@ -177,6 +184,13 @@ export function GetProject(projectID: string): $CancellablePromise<models$0.Proj
 }
 
 /**
+ * GetProjectDetailedStats returns rich SQLite-backed analytics for a specific project.
+ */
+export function GetProjectDetailedStats(projectID: string): $CancellablePromise<models$0.ProjectDetailedStats | null> {
+    return $Call.ByID(811855951, projectID);
+}
+
+/**
  * GetProjectStats returns statistics for a specific project.
  * Exposed to frontend as: window.go.main.App.GetProjectStats
  */
@@ -197,6 +211,20 @@ export function GetSelectedProject(): $CancellablePromise<models$0.Project | nul
  */
 export function GetSupportedExtensions(): $CancellablePromise<string[] | null> {
     return $Call.ByID(339273341);
+}
+
+/**
+ * GetTopFilesPage returns a paginated slice of real files ranked by "lines" or "symbols".
+ */
+export function GetTopFilesPage(projectID: string, sortBy: string, offset: number, limit: number): $CancellablePromise<models$0.PagedTopFiles | null> {
+    return $Call.ByID(1316115426, projectID, sortBy, offset, limit);
+}
+
+/**
+ * GetTopSymbolsPage returns a paginated slice of most-called symbols filtered by scope.
+ */
+export function GetTopSymbolsPage(projectID: string, scope: string, offset: number, limit: number): $CancellablePromise<models$0.PagedTopSymbols | null> {
+    return $Call.ByID(2115045108, projectID, scope, offset, limit);
 }
 
 /**

@@ -15,6 +15,7 @@ export type Project = Omit<models.Project, 'config' | 'convertValues'> & {
   convertValues?: (...args: any[]) => any
 }
 export type ProjectStats = models.ProjectStats
+export type ProjectDetailedStats = models.ProjectDetailedStats
 export type IndexingProgress = IndexingProgressDTO
 export type EmbeddingModelInfo = models.EmbeddingModelInfo
 export type EmbeddingCapabilities = models.EmbeddingCapabilities

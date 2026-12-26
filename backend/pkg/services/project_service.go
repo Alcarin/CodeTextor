@@ -92,6 +92,11 @@ type ProjectServiceAPI interface {
 	GetIndexingProgress(projectID string) (models.IndexingProgress, error)
 	GetGitIgnorePatterns(projectID string) ([]string, error)
 	GetProjectStats(projectID string) (*models.ProjectStats, error)
+	GetProjectDetailedStats(projectID string) (*models.ProjectDetailedStats, error)
+	GetDirectoryBreakdown(projectID, prefix string) ([]models.DirectoryStat, error)
+	GetTopSymbolsPage(projectID, scope string, offset, limit int) (*models.PagedTopSymbols, error)
+	GetTopFilesPage(projectID, sortBy string, offset, limit int) (*models.PagedTopFiles, error)
+	GetUnreferencedSymbolsPage(projectID, prefix, kind string, offset, limit int) (*models.PagedUnreferencedSymbols, error)
 	GetAllProjectsStats() (*models.ProjectStats, error)
 	ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error)
 	SaveEmbeddingModel(model models.EmbeddingModelInfo) (*models.EmbeddingModelInfo, error)
@@ -2504,6 +2509,66 @@ func (s *ProjectService) GetGitIgnorePatterns(projectID string) ([]string, error
 		return nil, fmt.Errorf("failed to parse .gitignore: %w", err)
 	}
 	return patterns, nil
+}
+
+// GetProjectDetailedStats returns rich SQLite-backed analytics for a specific project.
+func (s *ProjectService) GetProjectDetailedStats(projectID string) (*models.ProjectDetailedStats, error) {
+	if _, err := s.GetProject(projectID); err != nil {
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	vectorStore, err := s.GetVectorStore(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vector store: %w", err)
+	}
+	return vectorStore.GetDetailedStats()
+}
+
+// GetDirectoryBreakdown returns aggregated metrics for direct children under prefix.
+func (s *ProjectService) GetDirectoryBreakdown(projectID, prefix string) ([]models.DirectoryStat, error) {
+	if _, err := s.GetProject(projectID); err != nil {
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	vectorStore, err := s.GetVectorStore(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vector store: %w", err)
+	}
+	return vectorStore.GetDirectoryBreakdown(prefix)
+}
+
+// GetTopSymbolsPage returns a paginated slice of most-called symbols.
+func (s *ProjectService) GetTopSymbolsPage(projectID, scope string, offset, limit int) (*models.PagedTopSymbols, error) {
+	if _, err := s.GetProject(projectID); err != nil {
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	vectorStore, err := s.GetVectorStore(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vector store: %w", err)
+	}
+	return vectorStore.GetTopSymbolsPage(scope, offset, limit)
+}
+
+// GetTopFilesPage returns a paginated slice of files ranked by lines or symbols.
+func (s *ProjectService) GetTopFilesPage(projectID, sortBy string, offset, limit int) (*models.PagedTopFiles, error) {
+	if _, err := s.GetProject(projectID); err != nil {
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	vectorStore, err := s.GetVectorStore(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vector store: %w", err)
+	}
+	return vectorStore.GetTopFilesPage(sortBy, offset, limit)
+}
+
+// GetUnreferencedSymbolsPage returns paginated non-test function/method candidates with zero callers.
+func (s *ProjectService) GetUnreferencedSymbolsPage(projectID, prefix, kind string, offset, limit int) (*models.PagedUnreferencedSymbols, error) {
+	if _, err := s.GetProject(projectID); err != nil {
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	vectorStore, err := s.GetVectorStore(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get vector store: %w", err)
+	}
+	return vectorStore.GetUnreferencedSymbolsPage(prefix, kind, offset, limit)
 }
 
 // GetProjectStats returns statistics for a specific project.

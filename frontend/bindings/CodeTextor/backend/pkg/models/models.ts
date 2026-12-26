@@ -82,6 +82,19 @@ export interface Chunk {
 }
 
 /**
+ * DirectoryStat summarizes indexed files, symbols, chunks, and size for a directory or file entry.
+ */
+export interface DirectoryStat {
+    "name": string;
+    "path"?: string;
+    "isDir": boolean;
+    "files": number;
+    "symbols": number;
+    "chunks": number;
+    "sizeBytes": number;
+}
+
+/**
  * EmbeddingCapabilities describes available embedding backends on this machine.
  */
 export interface EmbeddingCapabilities {
@@ -143,6 +156,17 @@ export interface EmbeddingModelInfo {
 }
 
 /**
+ * FanOutSymbolStat describes a symbol that invokes the most distinct targets.
+ */
+export interface FanOutSymbolStat {
+    "name": string;
+    "kind": string;
+    "filePath": string;
+    "line": number;
+    "calls": number;
+}
+
+/**
  * FilePreview represents a file with its metadata for display in the frontend.
  */
 export interface FilePreview {
@@ -165,6 +189,26 @@ export interface FilePreview {
     "symbols"?: number;
     "languages"?: string[] | null;
     "itemCount"?: number;
+}
+
+/**
+ * FileScatterPoint represents a single file in the lines-vs-symbols scatter plot.
+ */
+export interface FileScatterPoint {
+    "path": string;
+    "lines": number;
+    "symbols": number;
+    "chunks": number;
+    "sizeBytes": number;
+}
+
+/**
+ * FileTypeStat summarizes indexed files grouped by file extension.
+ */
+export interface FileTypeStat {
+    "extension": string;
+    "files": number;
+    "sizeBytes": number;
 }
 
 /**
@@ -224,6 +268,16 @@ export enum IndexingStatus {
      */
     IndexingStatusError = "error",
 };
+
+/**
+ * LanguageStat summarizes files, symbols, and chunks for a programming language.
+ */
+export interface LanguageStat {
+    "language": string;
+    "files": number;
+    "symbols": number;
+    "chunks": number;
+}
 
 /**
  * LlamaCppRuntimeSettings describes the runtime configuration persisted for llama.cpp (llama-server).
@@ -302,6 +356,15 @@ export interface MCPTool {
 }
 
 /**
+ * ModuleDependency represents directed call traffic between two top-level directories.
+ */
+export interface ModuleDependency {
+    "source": string;
+    "target": string;
+    "count": number;
+}
+
+/**
  * ONNXRuntimeSettings describes the runtime configuration persisted for ONNX.
  */
 export interface ONNXRuntimeSettings {
@@ -352,6 +415,22 @@ export interface OutlineNode {
     "startLine": number;
     "endLine": number;
     "children"?: (OutlineNode | null)[] | null;
+}
+
+/**
+ * PagedTopFiles holds a paginated slice of ranked files.
+ */
+export interface PagedTopFiles {
+    "items": TopFileStat[] | null;
+    "total": number;
+}
+
+/**
+ * PagedTopSymbols holds a paginated slice of most-called symbols.
+ */
+export interface PagedTopSymbols {
+    "items": TopSymbolStat[] | null;
+    "total": number;
 }
 
 /**
@@ -496,6 +575,41 @@ export interface ProjectConfig {
 }
 
 /**
+ * ProjectDetailedStats provides rich SQLite-backed analytics for the Stats dashboard.
+ */
+export interface ProjectDetailedStats {
+    "realFiles": number;
+    "virtualFiles": number;
+    "totalSourceBytes": number;
+    "totalTokens": number;
+    "totalOutlineNodes": number;
+    "totalReferences": number;
+    "resolvedReferences": number;
+    "totalImplements": number;
+    "documentedChunks": number;
+    "totalChunks": number;
+    "languages": LanguageStat[] | null;
+    "fileTypes": FileTypeStat[] | null;
+    "symbolKinds": StatCount[] | null;
+    "visibility": StatCount[] | null;
+    "directories": DirectoryStat[] | null;
+    "topCalledSymbols": TopSymbolStat[] | null;
+    "topCalledInternal": TopSymbolStat[] | null;
+    "topCalledExternal": TopSymbolStat[] | null;
+    "topFilesBySymbols": TopFileStat[] | null;
+    "topFilesByLines": TopFileStat[] | null;
+    "recentFiles": TopFileStat[] | null;
+    "fileScatter": FileScatterPoint[] | null;
+    "fileLineBuckets": StatCount[] | null;
+    "chunkTokenBuckets": StatCount[] | null;
+    "topFanOutSymbols": FanOutSymbolStat[] | null;
+    "unreferencedSymbols": UnreferencedSymbolStat[] | null;
+    "unreferencedCount": number;
+    "moduleDependencies": ModuleDependency[] | null;
+    "computedAtUnix": number;
+}
+
+/**
  * ProjectEmbeddingModelUsage summarizes how many chunks were built with a specific model.
  */
 export interface ProjectEmbeddingModelUsage {
@@ -582,4 +696,47 @@ export interface SearchResponse {
     "chunks": (Chunk | null)[] | null;
     "totalResults": number;
     "queryTime": number;
+}
+
+/**
+ * StatCount represents a labeled count metric for charts and breakdowns.
+ */
+export interface StatCount {
+    "name": string;
+    "count": number;
+}
+
+/**
+ * TopFileStat describes a file ranked by symbol density or size.
+ */
+export interface TopFileStat {
+    "path": string;
+    "symbols": number;
+    "chunks": number;
+    "lines": number;
+    "sizeBytes": number;
+    "updatedAt": number;
+}
+
+/**
+ * TopSymbolStat describes a heavily referenced/called symbol from symbol_usages.
+ */
+export interface TopSymbolStat {
+    "name": string;
+    "kind": string;
+    "filePath": string;
+    "line": number;
+    "callers": number;
+    "resolved": boolean;
+    "isExternal": boolean;
+}
+
+/**
+ * UnreferencedSymbolStat describes a function/method candidate with zero recorded callers.
+ */
+export interface UnreferencedSymbolStat {
+    "name": string;
+    "kind": string;
+    "filePath": string;
+    "line": number;
 }

@@ -287,6 +287,26 @@ func (a *App) GetProjectStats(projectID string) (*models.ProjectStats, error) {
 	return a.projectService.GetProjectStats(projectID)
 }
 
+// GetProjectDetailedStats returns rich SQLite-backed analytics for a specific project.
+func (a *App) GetProjectDetailedStats(projectID string) (*models.ProjectDetailedStats, error) {
+	return a.projectService.GetProjectDetailedStats(projectID)
+}
+
+// GetDirectoryBreakdown returns aggregated metrics for direct children under a directory prefix.
+func (a *App) GetDirectoryBreakdown(projectID, prefix string) ([]models.DirectoryStat, error) {
+	return a.projectService.GetDirectoryBreakdown(projectID, prefix)
+}
+
+// GetTopSymbolsPage returns a paginated slice of most-called symbols filtered by scope.
+func (a *App) GetTopSymbolsPage(projectID, scope string, offset, limit int) (*models.PagedTopSymbols, error) {
+	return a.projectService.GetTopSymbolsPage(projectID, scope, offset, limit)
+}
+
+// GetTopFilesPage returns a paginated slice of real files ranked by "lines" or "symbols".
+func (a *App) GetTopFilesPage(projectID, sortBy string, offset, limit int) (*models.PagedTopFiles, error) {
+	return a.projectService.GetTopFilesPage(projectID, sortBy, offset, limit)
+}
+
 // ==================== MCP Server API ====================
 
 // GetMCPConfig returns the persisted MCP server configuration.

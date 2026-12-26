@@ -380,6 +380,46 @@ export const backend = {
   },
 
   /**
+   * Gets rich SQLite-backed analytics for a specific project.
+   * @param projectId - Project identifier
+   * @returns Promise resolving to detailed project analytics
+   */
+  async getProjectDetailedStats(projectId: string): Promise<models.ProjectDetailedStats> {
+    return App.GetProjectDetailedStats(projectId) as Promise<models.ProjectDetailedStats>
+  },
+
+  /**
+   * Gets aggregated metrics for direct children under a directory prefix.
+   */
+  async getDirectoryBreakdown(projectId: string, prefix: string = ''): Promise<models.DirectoryStat[]> {
+    return compactList(await App.GetDirectoryBreakdown(projectId, prefix))
+  },
+
+  /**
+   * Gets a paginated slice of most-called symbols filtered by scope ("all", "internal", "external").
+   */
+  async getTopSymbolsPage(
+    projectId: string,
+    scope: string,
+    offset: number,
+    limit: number
+  ): Promise<models.PagedTopSymbols> {
+    return App.GetTopSymbolsPage(projectId, scope, offset, limit) as Promise<models.PagedTopSymbols>
+  },
+
+  /**
+   * Gets a paginated slice of real files ranked by "lines" or "symbols".
+   */
+  async getTopFilesPage(
+    projectId: string,
+    sortBy: 'lines' | 'symbols',
+    offset: number,
+    limit: number
+  ): Promise<models.PagedTopFiles> {
+    return App.GetTopFilesPage(projectId, sortBy, offset, limit) as Promise<models.PagedTopFiles>
+  },
+
+  /**
    * Gets cumulative statistics across all projects.
    * @returns Promise resolving to aggregate project statistics
    */

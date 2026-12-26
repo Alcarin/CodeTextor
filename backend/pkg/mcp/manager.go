@@ -516,6 +516,14 @@ func (m *Manager) initTools() {
 			name:        "getPackageGraph",
 			description: "DEPENDENCY OVERVIEW. Map high-level coupling between packages and external libraries. Essential for architectural decisions.",
 		},
+		"getProjectAnalytics": {
+			name:        "getProjectAnalytics",
+			description: "COMPACT CODEBASE ANALYTICS. High signal-to-token summary of files, symbols, chunks, resolution %, doc coverage, adaptive line/token buckets, module dependencies, fan-out, and paged rankings. Sections: overview, directories, topSymbols, topFiles, fanOut, dependencies.",
+		},
+		"findUnreferencedSymbols": {
+			name:        "findUnreferencedSymbols",
+			description: "DEAD CODE CANDIDATES. Lists paginated non-test functions/methods with zero recorded callers in symbol_usages (excludes main/init). Supports prefix and kind filters for targeted cleanup.",
+		},
 	}
 
 	for name, state := range m.tools {
@@ -635,6 +643,22 @@ func (m *Manager) initTools() {
 					Name:        "getPackageGraph",
 					Description: desc,
 				}, wrapTool(m, "getPackageGraph", m.handleGetPackageGraph(boundProjectID)))
+			}
+		case "getProjectAnalytics":
+			state.register = func(s *sdkmcp.Server, boundProjectID string) {
+				desc := describeForProject(state.description, m.projectLabel(boundProjectID))
+				sdkmcp.AddTool(s, &sdkmcp.Tool{
+					Name:        "getProjectAnalytics",
+					Description: desc,
+				}, wrapTool(m, "getProjectAnalytics", m.handleProjectAnalytics(boundProjectID)))
+			}
+		case "findUnreferencedSymbols":
+			state.register = func(s *sdkmcp.Server, boundProjectID string) {
+				desc := describeForProject(state.description, m.projectLabel(boundProjectID))
+				sdkmcp.AddTool(s, &sdkmcp.Tool{
+					Name:        "findUnreferencedSymbols",
+					Description: desc,
+				}, wrapTool(m, "findUnreferencedSymbols", m.handleFindUnreferencedSymbols(boundProjectID)))
 			}
 		}
 
