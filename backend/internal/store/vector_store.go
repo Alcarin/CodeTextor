@@ -1027,28 +1027,6 @@ func (s *VectorStore) RemoveDirectoryAndArtifacts(dirPath string) (int64, error)
 	return removedCount, nil
 }
 
-// GetFileOutlineTimestamp retrieves the last update timestamp for a file's outline.
-// Returns 0 if the file has no outline stored.
-func (s *VectorStore) GetFileOutlineTimestamp(filePath string) (int64, error) {
-	fileID, _, err := s.resolveFileID(filePath, false)
-	if err != nil {
-		if strings.Contains(err.Error(), "file not found") {
-			return 0, nil
-		}
-		return 0, err
-	}
-
-	row := s.db.QueryRow(`SELECT updated_at FROM outline_metadata WHERE file_id = ?`, fileID)
-	var timestamp int64
-	if err := row.Scan(&timestamp); err != nil {
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-		return 0, fmt.Errorf("failed to fetch outline timestamp: %w", err)
-	}
-	return timestamp, nil
-}
-
 // GetAllOutlineTimestamps retrieves all file outline timestamps for the project.
 // Returns a map of file paths to their last update timestamps.
 func (s *VectorStore) GetAllOutlineTimestamps() (map[string]int64, error) {
@@ -1408,40 +1386,6 @@ func (s *VectorStore) DeleteFileChunks(filePath string) error {
 	return nil
 }
 
-// RebuildChunkSymbolLinks refreshes the chunk_symbols mapping for a file.
-func (s *VectorStore) RebuildChunkSymbolLinks(filePath string) error {
-	fileID, normalizedPath, err := s.resolveFileID(filePath, true)
-	if err != nil {
-		return err
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("failed to rebuild chunk-symbol links for %s: %w", normalizedPath, err)
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.Exec(`
-		DELETE FROM chunk_symbols
-		WHERE chunk_id IN (SELECT id FROM chunks WHERE file_id = ?)
-	`, fileID); err != nil {
-		return fmt.Errorf("failed to clear chunk-symbol links for %s: %w", normalizedPath, err)
-	}
-
-	if _, err := tx.Exec(`
-		INSERT INTO chunk_symbols (chunk_id, symbol_id)
-		SELECT c.id, s.id
-		FROM chunks c
-		JOIN symbols s ON c.file_id = s.file_id
-		WHERE c.file_id = ?
-		  AND s.line BETWEEN c.line_start AND c.line_end
-	`, fileID); err != nil {
-		return fmt.Errorf("failed to insert chunk-symbol links for %s: %w", normalizedPath, err)
-	}
-
-	return tx.Commit()
-}
-
 // ResetProjectData removes all indexed artifacts (chunks, symbols, outlines, files).
 func (s *VectorStore) ResetProjectData() error {
 	defer s.vecCache.invalidate()
@@ -1664,42 +1608,6 @@ func (s *VectorStore) SearchSimilarChunks(queryEmbedding []float32, modelID stri
 	return result, nil
 }
 
-// cosineSimilarityBytes computes cosine similarity directly from a little-endian
-// float32 BLOB without allocating an intermediate []float32 slice.
-func cosineSimilarityBytes(query []float32, embBytes []byte, normA float64) float64 {
-	n := len(query)
-	if n == 0 || len(embBytes) != n*4 || normA == 0 {
-		return 0
-	}
-	var dot, normB float64
-	for i := 0; i < n; i++ {
-		off := i * 4
-		v := float64(math.Float32frombits(binary.LittleEndian.Uint32(embBytes[off : off+4])))
-		dot += float64(query[i]) * v
-		normB += v * v
-	}
-	if normB == 0 {
-		return 0
-	}
-	return dot / (normA * math.Sqrt(normB))
-}
-
-func cosineSimilarity(a []float32, b []float32, normA float64) float64 {
-	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
-		return 0
-	}
-	normB := float64(0)
-	dot := float64(0)
-	for i := 0; i < len(a); i++ {
-		dot += float64(a[i]) * float64(b[i])
-		normB += float64(b[i]) * float64(b[i])
-	}
-	if normB == 0 || normA == 0 {
-		return 0
-	}
-	return dot / (normA * math.Sqrt(normB))
-}
-
 func dotProduct(a []float32, b []float32) float64 {
 	if len(a) == 0 || len(b) == 0 || len(a) != len(b) {
 		return 0
@@ -1709,74 +1617,6 @@ func dotProduct(a []float32, b []float32) float64 {
 		dot += float64(a[i]) * float64(b[i])
 	}
 	return dot
-}
-
-// minHeap keeps top-k chunks by similarity (ascending heap).
-type minHeap struct {
-	cap  int
-	data []*models.Chunk
-}
-
-func newMinHeap(capacity int) *minHeap {
-	if capacity <= 0 {
-		capacity = 10
-	}
-	return &minHeap{cap: capacity, data: make([]*models.Chunk, 0, capacity)}
-}
-
-func (h *minHeap) Push(c *models.Chunk) {
-	if len(h.data) < h.cap {
-		h.data = append(h.data, c)
-		h.up(len(h.data) - 1)
-		return
-	}
-	if len(h.data) == 0 {
-		return
-	}
-	if c.Similarity <= h.data[0].Similarity {
-		return
-	}
-	h.data[0] = c
-	h.down(0)
-}
-
-func (h *minHeap) Sorted() []*models.Chunk {
-	// Return in descending order
-	res := make([]*models.Chunk, len(h.data))
-	copy(res, h.data)
-	sort.Slice(res, func(i, j int) bool { return res[i].Similarity > res[j].Similarity })
-	return res
-}
-
-func (h *minHeap) up(i int) {
-	for i > 0 {
-		parent := (i - 1) / 2
-		if h.data[parent].Similarity <= h.data[i].Similarity {
-			break
-		}
-		h.data[parent], h.data[i] = h.data[i], h.data[parent]
-		i = parent
-	}
-}
-
-func (h *minHeap) down(i int) {
-	n := len(h.data)
-	for {
-		left := 2*i + 1
-		right := 2*i + 2
-		smallest := i
-		if left < n && h.data[left].Similarity < h.data[smallest].Similarity {
-			smallest = left
-		}
-		if right < n && h.data[right].Similarity < h.data[smallest].Similarity {
-			smallest = right
-		}
-		if smallest == i {
-			break
-		}
-		h.data[i], h.data[smallest] = h.data[smallest], h.data[i]
-		i = smallest
-	}
 }
 
 // GetStats returns statistics for the project index.
@@ -2149,16 +1989,6 @@ func (s *VectorStore) ListUnresolvedUsagesForFile(filePath string) ([]*models.Sy
 	return usages, nil
 }
 
-// UpdateSymbolUsageTarget sets the target node ID for an existing usage record.
-func (s *VectorStore) UpdateSymbolUsageTarget(usageID int64, targetNodeID string) error {
-	_, err := s.db.Exec(`
-		UPDATE symbol_usages 
-		SET target_node_id = ? 
-		WHERE id = ?
-	`, targetNodeID, usageID)
-	return err
-}
-
 // UpdateSymbolUsageTargets updates target node IDs for multiple usage records in a single transaction.
 func (s *VectorStore) UpdateSymbolUsageTargets(updates map[int64]string) error {
 	if len(updates) == 0 {
@@ -2252,11 +2082,6 @@ func (s *VectorStore) InsertVirtualSymbol(path string, node *models.OutlineNode)
 	}
 	
 	return tx.Commit()
-}
-
-// GetDB returns the underlying database handle (for testing).
-func (s *VectorStore) GetDB() *sql.DB {
-	return s.db
 }
 
 // GetTodos retrieves all symbols of kind SymbolTodo from the database,

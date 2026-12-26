@@ -134,31 +134,6 @@ func GetModelsDir() (string, error) {
 	return modelsDir, nil
 }
 
-// GetProjectDBPath returns the full path to a project's index database file.
-// Parameters:
-//   - projectID: the unique project identifier
-//
-// Returns: <IndexesDir>/<projectID>.db
-func GetProjectDBPath(projectID string) (string, error) {
-	indexesDir, err := GetIndexesDir()
-	if err != nil {
-		return "", err
-	}
-
-	return filepath.Join(indexesDir, projectID+".db"), nil
-}
-
-// GetProjectsConfigPath returns the path to the projects configuration file.
-// Returns: <ConfigDir>/projects.json
-func GetProjectsConfigPath() (string, error) {
-	configDir, err := GetConfigDir()
-	if err != nil {
-		return "", err
-	}
-
-	return filepath.Join(configDir, "projects.json"), nil
-}
-
 // isLinux checks if the current OS is Linux.
 func isLinux() bool {
 	return os.PathSeparator == '/' && fileExists("/etc") && !fileExists("/System/Library")

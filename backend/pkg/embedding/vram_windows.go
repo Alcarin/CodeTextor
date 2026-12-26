@@ -5,7 +5,6 @@ package embedding
 import (
 	"context"
 	"log"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -134,40 +133,6 @@ func detectVRAMWMI() int {
 	vramMB := int(vramBytes / (1024 * 1024))
 	log.Printf("Detected GPU VRAM via WMI: %d MB", vramMB)
 	return vramMB
-}
-
-// GetProcessVRAMUsage returns the VRAM used by the current process, or the total GPU usage as fallback.
-func GetProcessVRAMUsage() int {
-	if !checkNvidiaSMI() {
-		return 0
-	}
-	pid := os.Getpid()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits")
-	utils.SetHideWindow(cmd)
-	output, err := cmd.Output()
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-		for _, line := range lines {
-			parts := strings.Split(line, ",")
-			if len(parts) >= 2 {
-				foundPid, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
-				if foundPid == pid {
-					vram, err := strconv.Atoi(strings.TrimSpace(parts[1]))
-					if err == nil && vram > 0 {
-						return vram
-					}
-				}
-			}
-		}
-	} else if ctx.Err() == context.DeadlineExceeded {
-		log.Printf("Warning: nvidia-smi (process usage) timed out after 3s")
-	}
-
-	// Fallback: Total GPU memory used
-	return GetTotalVRAMUsage()
 }
 
 // GetTotalVRAMUsage returns the total occupied VRAM on the first GPU.

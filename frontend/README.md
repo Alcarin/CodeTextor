@@ -22,8 +22,8 @@ frontend/
 │   │   └── StatsView.vue
 │   ├── composables/     # Vue composables
 │   │   └── useNavigation.ts
-│   ├── services/        # Backend service layer
-│   │   └── mockBackend.ts
+│   ├── api/             # Backend API wrapper (Wails bindings)
+│   │   └── backend.ts
 │   ├── types/           # TypeScript type definitions
 │   │   └── index.ts
 │   ├── App.vue          # Root component
@@ -60,7 +60,7 @@ npm run dev
 
 This will start Vite dev server. The application will be available at the URL shown in the terminal.
 
-**Note**: When running standalone (without Wails), the app uses mock backend services. To use the real backend, run the entire application through Wails:
+**Note**: Run the application through Wails to connect the frontend to the Go backend:
 
 ```bash
 cd ..
@@ -87,35 +87,16 @@ npm run type-check
 
 ✅ Complete UI structure with 4 main views
 ✅ Navigation system
-✅ Mock backend service layer
+✅ Real Wails backend API wrapper (`src/api/backend.ts`)
 ✅ TypeScript type definitions
 ✅ Responsive dark theme UI
 
 ### TODO
 
-⏳ Connect to real Wails backend (replace mock services)
-⏳ Install npm dependencies
-⏳ Add syntax highlighting for code display
-⏳ Implement advanced search filters
-⏳ Add keyboard shortcuts
+⏳ Add more keyboard shortcuts
 ⏳ Improve error handling
 
 See [docs/DESIGN_SYSTEM.md](../docs/DESIGN_SYSTEM.md) and [docs/DEV_GUIDE.md](../docs/DEV_GUIDE.md) for frontend architecture and development guidelines.
-
-## Mock Backend
-
-The `mockBackend.ts` service provides simulated responses for all backend operations:
-
-- `startIndexing()` - Simulates project indexing with progress
-- `semanticSearch()` - Returns mock search results
-- `getOutline()` - Generates mock file structure
-- `getProjectStats()` - Returns simulated statistics
-
-**To integrate with real backend:**
-
-1. Import Wails v3 bindings: `import { StartIndexing } from '../bindings/CodeTextor/app'`
-2. Replace mock calls with real bindings in each view
-3. Handle async responses and errors appropriately
 
 ## Technologies
 

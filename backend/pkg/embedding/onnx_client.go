@@ -1165,20 +1165,6 @@ func GetActiveExecutionProvider() string {
 	return activeExecutionProvider
 }
 
-// IsONNXRuntimeInstalled checks if the shared library exists without loading it.
-func IsONNXRuntimeInstalled() bool {
-	path := strings.TrimSpace(onnxSharedLibraryPath)
-	if path != "" {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return true
-		}
-		return false
-	}
-
-	available, err := CheckONNXRuntimeAvailability()
-	return err == nil && available
-}
-
 // CheckONNXRuntimeAvailability reports whether the ONNX runtime shared library
 // can be loaded in the current process. The detection result is memoized, so
 // subsequent calls return immediately without touching the runtime again.
@@ -1196,30 +1182,6 @@ func hasTokenTypeInput(inputNames []string) bool {
 		}
 	}
 	return false
-}
-
-func toInt64(values []int, maxLen int) []int64 {
-	out := make([]int64, maxLen)
-	for i := 0; i < maxLen && i < len(values); i++ {
-		out[i] = int64(values[i])
-	}
-	return out
-}
-
-func clampSlice(values []int, maxLen int) []int {
-	if len(values) >= maxLen {
-		return values[:maxLen]
-	}
-	out := make([]int, maxLen)
-	copy(out, values)
-	return out
-}
-
-func truncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
 }
 
 func sanitizeTokenizerInput(s string, maxChars int) string {

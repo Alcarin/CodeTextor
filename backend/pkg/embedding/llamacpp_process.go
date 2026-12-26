@@ -226,10 +226,6 @@ func (p *llamaServerProcess) BaseURL() string {
 	return p.baseURL
 }
 
-func (p *llamaServerProcess) UsedGPU() bool {
-	return p.usedGPU
-}
-
 func (p *llamaServerProcess) IsAlive() bool {
 	if p.closed.Load() {
 		return false

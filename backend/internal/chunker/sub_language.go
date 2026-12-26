@@ -78,85 +78,6 @@ func NewSubLanguageManager(extParsers map[string]LanguageParser) *SubLanguageMan
 	}
 }
 
-// GetParser returns a registered parser for the given file extension (e.g., ".js", ".ts").
-// Returns nil if no parser is registered for that extension.
-func (m *SubLanguageManager) GetParser(ext string) LanguageParser {
-	switch strings.ToLower(ext) {
-	case ".js":
-		return m.parsers["JavaScript"]
-	case ".jsx":
-		return m.parsers["JSX"]
-	case ".ts":
-		return m.parsers["TypeScript"]
-	case ".tsx":
-		return m.parsers["TSX"]
-	case ".html", ".htm":
-		return m.parsers["HTML"]
-	case ".css":
-		return m.parsers["CSS"]
-	case ".json":
-		return m.parsers["JSON"]
-	case ".sql":
-		return m.parsers["SQL"]
-	case ".go":
-		return m.parsers["Go"]
-	case ".py":
-		return m.parsers["Python"]
-	case ".vue":
-		return m.parsers["Vue"]
-	case ".php":
-		return m.parsers["PHP"]
-	case ".md":
-		return m.parsers["Markdown"]
-	}
-	return nil
-}
-
-// ProcessEmbeddedCode uses enry to statistically identify the language of the content.
-// If supported, it configures the appropriate tree-sitter parser using SetIncludedRanges,
-// extracting symbols whose physical offsets natively match the parent file.
-// Returns nil if the language is unknown or unsupported.
-func (m *SubLanguageManager) ProcessEmbeddedCode(
-	fullSource []byte,
-	content []byte,
-	startByte, endByte uint32,
-	startPoint, endPoint sitter.Point,
-	parentName string,
-) []Symbol {
-	// 1. Minimum length Check (at least 15 bytes to have statistical significance)
-	if len(content) < 15 {
-		return nil
-	}
-
-	// 2. Statistical detection using Enry
-	lang := enry.GetLanguage("", content)
-
-	// 2.5 Fallback heuristic detection for common embedded snippets
-	if lang == "" {
-		strContent := strings.TrimSpace(string(content))
-		lowerContent := strings.ToLower(strContent)
-
-		if strings.Contains(lowerContent, "<html") || strings.Contains(lowerContent, "<div") || strings.Contains(lowerContent, "<script") || strings.Contains(lowerContent, "<?xml") {
-			lang = "HTML"
-		} else if strings.HasPrefix(strContent, "<") && strings.HasSuffix(strContent, ">") {
-			lang = "HTML"
-		} else if strings.Contains(lowerContent, "select ") && strings.Contains(lowerContent, " from ") {
-			lang = "SQL"
-		} else if strings.Contains(lowerContent, "insert into ") || (strings.Contains(lowerContent, "update ") && strings.Contains(lowerContent, " set ")) {
-			lang = "SQL"
-		} else if strings.Contains(lowerContent, "delete from ") {
-			lang = "SQL"
-		}
-	}
-
-	if lang == "" {
-		return nil
-	}
-
-	// 3. Delegate to the known language extractor if we have a parser for it
-	return m.ExtractKnownLanguage(lang, fullSource, startByte, endByte, startPoint, endPoint, parentName, 0)
-}
-
 // ExtractKnownLanguage skips statistical detection and forcefully applies a specific language parser.
 // Useful when the parent context guarantees the language (e.g., HTML <script> tag -> "JavaScript").
 func (m *SubLanguageManager) ExtractKnownLanguage(
@@ -342,19 +263,6 @@ func (m *SubLanguageManager) batchExtractWithDetection(
 
 	return allSymbols, allImports, allUsages
 }
-
-// BatchExtractKnownLanguage extracts symbols from multiple ranges in a single parse call.
-// Deprecated: use BatchExtractAll for better performance.
-func (m *SubLanguageManager) BatchExtractKnownLanguage(
-	langName string,
-	fullSource []byte,
-	ranges []sitter.Range,
-	parentNames []string,
-) []Symbol {
-	symbols, _, _ := m.BatchExtractAll(langName, fullSource, ranges, parentNames, nil, 0)
-	return symbols
-}
-
 
 func (m *SubLanguageManager) ExtractImports(
 	langName string,
