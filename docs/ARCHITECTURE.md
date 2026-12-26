@@ -243,7 +243,8 @@ The indexer (`backend/pkg/indexing/indexer.go`, `backend/pkg/indexing/chunk_conf
 - Streamable HTTP transport using `modelcontextprotocol/go-sdk` with a shared server instance plus per-project bound servers resolved from `/mcp/<projectId>` URLs (calls without projectId are rejected)
 - Persisted config (host, port, protocol, autostart, max connections) stored in the config DB; optional auto-start on app launch
 - Status + tools telemetry emitted every 2s (`mcp:status`, `mcp:tools`) so the Vue MCP view can display uptime, active connections, total requests, and enablement
-- Tools: `getProjectDetails` (config & stats), `listFiles` (file tree), `semanticSearchFiles` (relevant files by concept), `search` (semantic chunk retrieval), `outline` (symbol tree), `nodeSource` (robust source snippets with fuzzy matching), `getRecentChanges` (recent mods), `grepSearch` (tabular literal/regex search), `findReferences` (usage tracking), `findImplementations` (OOP polymorphism discovery), `getCallGraph` (call hierarchy), `findTodos` (structured marker discovery), and `getPackageGraph` (architectural dependency map).
+- **15 read-only tools**: `getProjectDetails` (config & stats), `listFiles` (file tree), `semanticSearchFiles` (relevant files by concept), `search` (semantic chunk retrieval), `outline` (symbol tree), `nodeSource` (robust source snippets with fuzzy matching), `getRecentChanges` (recent mods), `grepSearch` (tabular literal/regex search), `findReferences` (usage tracking), `findImplementations` (OOP polymorphism discovery), `getCallGraph` (call hierarchy), `findTodos` (structured marker discovery), `getPackageGraph` (architectural dependency map), `getProjectAnalytics` (compact KPIs, health, directories, rankings, fan-out & dependencies), and `findUnreferencedSymbols` (dead-code candidates).
+- **IDE & Project Installers**: `antigravity_plugin.go` installs versioned Antigravity plugins (`.agents/plugins/codetextor-<slug>/`) and workspace skills (`.agents/skills/codetextor/SKILL.md`); `project_config_installer.go` safely merges HTTP server entries into `.mcp.json` (Claude Code), `.gemini/settings.json` (Gemini CLI), `.cursor/mcp.json` (Cursor), `.vscode/mcp.json` (VS Code), and `.codex/config.toml` (Codex CLI).
 
 ---
 
@@ -316,36 +317,47 @@ Return chunks with metadata
 
 ```
 /frontend/src/
-  /components/             ← Reusable UI components
+  /components/
+    /ui/                    ← Reka UI + Tailwind v4 design-system primitives
+    /layout/                ← Frameless titlebar, collapsible sidebar & app shell
+    /mcp/                   ← MCP snippets, Antigravity plugin, skill & config installers
+    /projects/              ← Project toolbar, scope & embedding model selectors
+    /settings/              ← ONNX Runtime, llama.cpp & MCP server settings cards
+    /stats/                 ← Interactive Apache ECharts 6 analytics visualizations
+    /embedding/             ← Embedding model catalog & download UI
+    /indexing/              ← Indexing status & file explorer controls
+    /search/                ← Semantic search result cards
     ProjectCard.vue         ← Project card for grid view
     ProjectTable.vue        ← Project table for list view
-    ProjectFormModal.vue    ← Create/edit project form
     DeleteConfirmModal.vue  ← Deletion confirmation
-    ProjectSelector.vue     ← Project dropdown in header
+    ProjectSelector.vue     ← Project dropdown in sidebar/header
     FileTreeNode.vue        ← Recursive file tree component
     OutlineTreeNode.vue     ← Recursive symbol outline tree
-    OutlineContentViewer.vue← Outline content display with syntax highlighting
+    OutlineContentViewer.vue← Outline content display with lazy highlight.js
     ChunkTreeNode.vue       ← Recursive chunk tree component with expand/collapse
     ChunkContentViewer.vue  ← Chunk content pane (enriched + raw view)
-  /views/               ← Page-level components
-    ProjectsView.vue    ← Project management (orchestrator)
-    IndexingView.vue    ← File indexing interface
-    SearchView.vue      ← Semantic search interface
-    OutlineView.vue     ← Code structure browser
-    ChunksView.vue      ← Semantic chunks browser
-    StatsView.vue       ← Project statistics (files, chunks, outlines)
-    MCPView.vue         ← MCP server management
-  /composables/         ← Shared logic
-    useCurrentProject.ts   ← Current project state
-    useNavigation.ts       ← View routing
-  /constants/           ← Shared constants and configuration
+  /views/                   ← Page-level orchestrator views
+    ProjectsView.vue        ← Project management
+    ProjectFormView.vue     ← Dedicated create/edit project configuration view
+    IndexingView.vue        ← File indexing interface & scope explorer
+    SearchView.vue          ← Semantic search interface
+    OutlineView.vue         ← Code structure browser
+    ChunksView.vue          ← Semantic chunks browser
+    StatsView.vue           ← SQLite-backed analytics dashboard (ECharts)
+    MCPView.vue             ← MCP server management & one-click IDE installers
+    SettingsView.vue        ← Application, runtime & embedding model settings
+  /composables/             ← Shared state & side-effect composables (use*.ts)
+  /lib/                     ← cn(), formatters, chartTheme & lazy highlight.js
+  /styles/                  ← Tailwind v4 @theme tokens, base styles & code theme
+  /tests/                   ← Test setup, design-system & markdown guardrails
+  /constants/               ← Shared event constants
 ```
 
 **Key Design Patterns:**
 
 1. **Component Composition**: Large views are decomposed into smaller, focused components
-   - Example: ProjectsView.vue delegates to ProjectCard, ProjectTable, ProjectFormModal
-   - Each component has a single responsibility (≤300 lines per file)
+   - Each Vue SFC stays under **250 lines** (enforced by `npm run lint:ui` and `designSystemGuardrails.test.js`)
+   - Views orchestrate layout and delegate state to `src/composables/use*.ts`
 
 2. **Props Down, Events Up**: Standard Vue pattern for parent-child communication
    - Props: Pass data and configuration down
@@ -353,20 +365,20 @@ Return chunks with metadata
 
 3. **Shared State via Composables**:
    - `useCurrentProject()`: Manages selected project across views
-   - `useNavigation()`: Handles tab/view switching
+   - `useNavigation()`: Handles sidebar/view routing
    - Avoids global state pollution
 
-4. **Responsive Design**:
-   - Tab navigation for desktop (≥1024px)
-   - Hamburger menu for mobile (<1024px)
-   - Grid/table view toggle for project lists
+4. **Token-Driven Design System**:
+   - Semantic CSS tokens (`src/styles/tokens.css`) exposed via Tailwind v4 utility classes
+   - Centralized accessible primitives (`src/components/ui/`) built on Reka UI
+   - Zero hardcoded hex colors or raw Unicode emojis in Vue SFCs (see [`DESIGN_SYSTEM.md`](./DESIGN_SYSTEM.md))
 
 **Component Guidelines:**
 
-- Each component has JSDoc header explaining purpose
-- All functions documented with input/output types
-- CSS scoped to component to prevent leaks
-- TypeScript for type safety
+- Each component has clear TypeScript prop/emit contracts
+- Avoid `<style>` blocks outside `src/components/ui/`; use Tailwind semantic token classes
+- Use `@lucide/vue` icons instead of raw Unicode emojis
+- Keep components concise (≤250 lines) and delegate logic to composables
 
 ---
 
@@ -608,15 +620,16 @@ Real-time metrics about indexed projects, available both per-project and as cumu
 
 **Backend:**
 
-- `VectorStore.GetStats()`: Queries database for counts (files, chunks, symbols), database size, last indexed timestamp
+- `VectorStore.GetStats()` & detailed analytics queries: Compute counts (files, chunks, symbols, tokens, outline nodes), database size, reference resolution %, doc coverage %, line/token buckets, fan-out, dependencies, and unreferenced symbol candidates
+- `VectorStore` maintenance (`vector_store_maintenance.go`): Automatically compacts the SQLite vector database after resets and bulk deletes
 - `ProjectService.GetProjectStats(projectID)`: Calculates and returns project statistics. If the project is not actively indexing in memory, it falls back to the `expected_files` and `processed_files` persisted in the metadata table to ensure accurate progress reporting.
 - `ProjectService.GetAllProjectsStats()`: Aggregates stats across all projects
-- Exposed via Wails: `App.GetProjectStats()` and `App.GetAllProjectsStats()`
+- Exposed both via Wails bindings for the UI and via the `getProjectAnalytics` / `findUnreferencedSymbols` MCP tools
 
 **Frontend:**
 
 - Footer (`App.vue`): Shows cumulative stats across all projects (updates every 5s)
-- Stats View: Displays detailed per-project metrics with manual refresh
+- Stats View (`StatsView.vue` + `components/stats/`): Interactive SQLite-backed analytics dashboard powered by Apache ECharts 6 with language breakdowns, symbol kinds, file distributions, dependency charts, and manual refresh
 
 **Design:** On-demand calculation ensures accuracy; server-side aggregation reduces data transfer. Footer provides global overview, Stats view shows per-project details.
 

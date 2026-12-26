@@ -38,6 +38,8 @@ index; requests are read-only.
 | `findTodos`         | Discover TODO, FIXME, HACK, XXX, and NOTE comments across the project     |
 | `getPackageGraph`   | Get a high-level overview of package dependencies and coupling            |
 | `findImplementations` | Discover all classes or interfaces that implement a specific interface |
+| `getProjectAnalytics` | Compact codebase analytics (KPIs, health, directories, rankings, fan-out) |
+| `findUnreferencedSymbols` | Paginated dead-code candidates (functions/methods with zero callers) |
 
 #### `getProjectDetails`
 
@@ -149,6 +151,38 @@ index; requests are read-only.
   - **Go Support**: Returns a warning suggesting `findReferences` instead, as Go interfaces are implicit.
   - `location` is the `path:line` of the implementor.
   - `content` is a source snippet of the implementor's definition.
+
+#### `getProjectAnalytics`
+
+- **Input**: `{ section?: "overview" | "directories" | "topSymbols" | "topFiles" | "fanOut" | "dependencies", prefix?: string, scope?: "all" | "internal" | "external", sortBy?: "lines" | "symbols", offset?: number, limit?: number (default 15, max 50) }`
+- **Response**: `{ result: string }`
+  - Returns a compact, high signal-to-token plain-text report summarizing indexed codebase metrics:
+    - `overview` (default): KPIs (real/virtual files, source bytes, symbols, chunks, tokens, outline nodes), health (reference resolution %, doc coverage %, implements, unreferenced count), top languages, symbol kinds, file extensions, and line buckets.
+    - `directories`: Per-directory breakdown under optional `prefix`.
+    - `topSymbols`: Most referenced symbols filtered by `scope` (`all`, `internal`, or `external`).
+    - `topFiles`: Largest files sorted by `lines` (default) or `symbols`.
+    - `fanOut`: Symbols with the highest outgoing call counts.
+    - `dependencies`: External and internal package dependency summary.
+
+#### `findUnreferencedSymbols`
+
+- **Input**: `{ prefix?: string, kind?: "all" | "function" | "method", offset?: number, limit?: number (default 30, max 100) }`
+- **Response**: `{ result: string }`
+  - Lists paginated non-test functions/methods with zero recorded callers in `symbol_usages` (excluding entry points like `main`/`init`).
+  - Returns a compact plain-text list suitable for targeted dead-code cleanup.
+
+### One-Click IDE & Project Installers
+
+Beyond the HTTP endpoints, CodeTextor exposes backend helpers (surfaced in the **MCP** view) to install and keep client integrations in sync:
+
+- **Antigravity Plugin**: Writes `.agents/plugins/codetextor-<slug>/` with plugin manifest, MCP config, rules, skill, and version metadata.
+- **Workspace Skill**: Writes `.agents/skills/codetextor/SKILL.md` with version tracking.
+- **Project MCP Config Merger**: Safely merges the project-scoped HTTP server entry into existing client files:
+  - Claude Code: `.mcp.json` (`mcpServers`)
+  - Gemini CLI: `.gemini/settings.json` (`mcpServers` with `httpUrl`)
+  - Cursor: `.cursor/mcp.json` (`mcpServers`)
+  - VS Code: `.vscode/mcp.json` (`servers`)
+  - Codex CLI: `.codex/config.toml` (`[mcp_servers.<name>]`)
 
 ### Status & Tool Events
 

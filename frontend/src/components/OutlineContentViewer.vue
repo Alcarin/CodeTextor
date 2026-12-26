@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Blocks, FileCode2 } from '@lucide/vue';
+import { Blocks } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { backend } from '../api/backend';
 import { useNavigation } from '../composables/useNavigation';
@@ -59,12 +59,9 @@ watch(
       v-if="!filePath"
       title="Select a file from the outline"
       description="Expand a file on the left and click any symbol to inspect its source."
+      brand
       class="h-full"
-    >
-      <template #icon>
-        <FileCode2 class="h-5 w-5" aria-hidden="true" />
-      </template>
-    </UiEmptyState>
+    />
 
     <div v-else-if="isLoading" class="flex h-full items-center justify-center gap-2 text-xs text-text-secondary">
       <UiSpinner size="sm" label="Loading file" />

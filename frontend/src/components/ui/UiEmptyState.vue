@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Inbox } from '@lucide/vue';
+import appLogo from '../../assets/images/app-icon.png';
 import { cn } from '../../lib/cn';
 
 withDefaults(
@@ -7,10 +8,12 @@ withDefaults(
     title: string;
     description?: string;
     compact?: boolean;
+    brand?: boolean;
     class?: string;
   }>(),
   {
     compact: false,
+    brand: false,
   }
 );
 </script>
@@ -26,7 +29,15 @@ withDefaults(
       )
     "
   >
+    <img
+      v-if="brand"
+      :src="appLogo"
+      alt=""
+      aria-hidden="true"
+      :class="cn('select-none object-contain opacity-90', compact ? 'h-16 w-16' : 'h-28 w-28')"
+    />
     <div
+      v-else
       class="flex h-11 w-11 items-center justify-center rounded-full border border-border-subtle bg-surface-elevated text-text-secondary"
     >
       <slot name="icon">

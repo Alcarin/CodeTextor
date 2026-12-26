@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Blocks, Check, Copy, FolderTree } from '@lucide/vue';
+import { Check, Copy, FolderTree } from '@lucide/vue';
 import { useClipboard } from '@vueuse/core';
 import { computed } from 'vue';
 import { toast } from 'vue-sonner';
@@ -35,12 +35,9 @@ const handleCopy = async () => {
       v-if="!selectedChunk"
       title="Select a chunk to view details"
       description="Expand a file on the left and click a chunk to inspect its embedded text."
+      brand
       class="h-full"
-    >
-      <template #icon>
-        <Blocks class="h-5 w-5" aria-hidden="true" />
-      </template>
-    </UiEmptyState>
+    />
 
     <template v-else>
       <header class="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-surface-sidebar/60 px-4 py-3">

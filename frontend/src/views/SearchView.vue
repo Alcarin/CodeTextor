@@ -178,5 +178,13 @@ const copySelectedChunk = async () => {
         </UiEmptyState>
       </UiCard>
     </div>
+
+    <UiEmptyState
+      v-else-if="!isSearching"
+      title="Search your codebase semantically"
+      description="Ask a question or describe a concept in natural language to find relevant code chunks."
+      brand
+      class="py-16"
+    />
   </div>
 </template>

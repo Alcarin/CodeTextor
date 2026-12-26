@@ -1,248 +1,227 @@
-# 🧠 CodeTextor
+<div align="center">
 
-**Note:** This project has reached its first stable development release (v0.1.0).
+<img src="./frontend/src/assets/images/app-icon.png" alt="CodeTextor Logo" width="84" />
 
-**Local codebase context provider for LLMs, IDEs, and AI agents.**  
-CodeTextor analyzes your source code using [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) and builds a lightweight **vector index** (via [SQLite-vec](https://github.com/asg017/sqlite-vec)) for fast semantic retrieval and navigation — completely offline.
+# CodeTextor
 
----
+**Give AI coding agents deep, instant understanding of your codebase — 100% local.**
 
-## ✨ Overview
+A desktop semantic code indexer, static analysis engine, and [MCP](https://modelcontextprotocol.io/) server that helps LLMs, IDEs, and coding agents find the right code faster using far fewer tokens.
 
-CodeTextor is a **local-first semantic indexer** for your projects.
-It extracts structural code chunks (functions, classes, comments, modules), generates embeddings, and serves them through a modular **MCP (Model Context Protocol)** API.
+[Quick Start](#quick-start) •
+[Why CodeTextor](#why-codetextor) •
+[Features](#what-codetextor-does) •
+[AI Integrations](#works-with-your-ai-tools) •
+[Languages](#supported-languages) •
+[Docs](#documentation)
 
-- **Local-first**: Zero cloud dependencies, complete data sovereignty.
-- **Isolated**: Each project has its own dedicated SQLite-vec database.
-- **Standards-based**: Uses the Model Context Protocol for universal IDE/AI integration.
-- **Efficient**: Human-readable Symbol IDs and two-stage asynchronous indexing.
-
----
-
-## 🔍 Key Features
-
-- 🚀 **Dynamic Tree-sitter Parsing**: Advanced AST-aware chunking engine driven by TOML configurations. Add or customize language support without backend recompilation.
-- 🧬 **Nested Code Parsing**: Deeply analyzes multi-language files (e.g., JS/CSS in Vue, JSX/TSX, SQL in Go) with a recursive engine that automatically identifies and indexes embedded code with absolute offset precision.
-- 🛠️ **Technical Debt Extraction**: Surfaces `TODO`, `FIXME`, and `HACK` comments across all formats for a unified project status overview.
-- ⚡ **Asynchronous Indexing Pipeline**: Decoupled CPU workers (parsing) and GPU/DB workers (embedding/persistence) with prioritized semaphore control.
-- 💾 **Integrated Vector Store**: Uses `sqlite-vec` for embedded vector search without external database servers.
-- 🗂️ **Multi-Project Isolation**: Complete separation between codebases; switch between projects seamlessly with no data cross-contamination.
-- 📊 **Indexing Management**: Comprehensive control center to monitor real-time progress, configure include/exclude paths, and explore the indexed file tree with advanced search and filtering.
-- 📂 **Automated Extension Filtering**: Intelligent indexing scope managed by parser TOML configurations, eliminating manual file-type selection.
-- 🌲 **Symbol Outline & Chunks**: Explore code structure through a hierarchical symbol tree or inspect semantic chunks with full metadata.
-- 🧠 **Multi-Model Support**: Support for dual FastEmbed/ONNX backends with automatic runtime detection and downloadable model catalog.
-- 🔒 **Privacy-First**: 100% local and private; your code and embeddings never leave your machine.
+</div>
 
 ---
 
-## 🚀 Supported Languages
+## Why CodeTextor?
 
-CodeTextor provides advanced semantic indexing for a wide range of languages out of the box:
+AI coding agents are powerful, but they often waste thousands of tokens reading entire files, running noisy text searches, and guessing how symbols connect.
 
-- **Backend & Systems**: Go, Java, Python, PHP, Rust, Kotlin, Swift, Dart, C, C++, C#, SQL, Bash, PowerShell
-- **Web & Frontend**: JavaScript (JSX), TypeScript (TSX), Vue, CSS, HTML
-- **Data & Documentation**: Markdown, JSON
+**CodeTextor fixes that locally on your machine.** It parses your source code into structural AST symbols, maps cross-file references and call graphs, builds a local vector index, and exposes everything through a standard **Model Context Protocol (MCP)** HTTP server.
 
-*New languages can be added or customized via simple TOML configurations.*
+| Without CodeTextor | With CodeTextor |
+| --- | --- |
+| Agents read full files to find one function | Agents inspect the **outline** and fetch only the exact symbol |
+| Blind keyword/regex searches miss concepts | **Semantic search** finds relevant code by natural-language intent |
+| Hard to trace who calls what before editing | **Exact references, call graphs & package dependencies** out of the box |
+| Code leaves your machine for cloud indexing | **100% offline & private** — zero cloud dependencies, zero API keys |
 
 ---
 
-## 🧱 Architecture
+## What CodeTextor Does
+
+- **Semantic Search** — Find code snippets and rank the most relevant files using natural-language queries powered by local vector embeddings stored in [SQLite-vec](https://github.com/asg017/sqlite-vec).
+- **AST Outlines & Surgical Code Reading** — Parse source files with [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) into clean symbol hierarchies (classes, structs, functions, methods) with human-readable IDs (`path|Lstart-end|name`) and fuzzy lookup.
+- **Static Analysis & Impact Mapping** — Trace exact cross-file usages, incoming/outgoing call graphs, OOP interface implementations, package-level coupling, and potentially unused functions before making a change.
+- **Deep Multi-Language Parsing** — Recursively parses embedded code inside host files (such as JS/CSS in Vue, HTML/JS in PHP, SQL in Go, and JSX/TSX) with accurate line offsets.
+- **Visual Codebase Analytics** — Explore your repository in the built-in **Stats** dashboard with interactive charts covering language breakdown, symbol density, file sizes, documentation coverage, and technical debt (`TODO`/`FIXME`/`HACK`/`NOTE`).
+- **Multi-Project Isolation** — Manage multiple codebases side by side; each project gets its own isolated SQLite-vec database with automatic compaction and persistent progress tracking.
+- **Flexible Local Embeddings** — Choose from **31 curated models** across **ONNX Runtime**, **FastEmbed**, and **llama.cpp (GGUF)**, with one-click runtime setup and GPU acceleration (DirectML, CoreML, CUDA, Vulkan, Metal) plus automatic CPU fallback.
+- **Desktop Control Center** — A clean, native desktop app to manage projects, tune include/exclude scopes, monitor live indexing, run semantic searches, browse AST outlines and semantic chunks, and configure your MCP server.
+
+---
+
+## Quick Start
+
+1. **Launch CodeTextor**
+   Run the app (see [Build from Source](#build-from-source) below if you are building locally).
+2. **Set up an embedding runtime & model**
+   Open **Settings**, install either **ONNX Runtime** (for ONNX & FastEmbed models) or **llama.cpp** (for GGUF models) with one click, and download a model from the built-in catalog.
+3. **Add a project & index it**
+   Create a project pointing to your repository, pick your model, and let CodeTextor build the local index in the background.
+4. **Connect your AI tool**
+   Open the **MCP** tab to install the plugin, workspace skill, or MCP config directly into your project with one click.
+
+---
+
+## Works With Your AI Tools
+
+CodeTextor runs a local streamable HTTP MCP server at:
 
 ```text
-frontend/        → Wails UI (Vue/React + TypeScript)
-backend/
-internal/
-chunker/     → Tree-sitter parsing & chunking
-indexer/     → Embeddings & SQLite-vec store
-mcp/         → MCP tools (context retrieval API)
-store/       → DB schema & helpers
-search/      → Lexical + semantic query logic
-cmd/           → CLI entry points
-docs/            → Developer documentation & API references
-```
-
----
-
-## ⚙️ Installation
-
-### Prerequisites
-
-- [Go ≥ 1.23](https://go.dev/)
-- [Node.js ≥ 20](https://nodejs.org/)
-- [Wails ≥ 3](https://v3.wails.io/) (`wails3` CLI)
-- A compiler toolchain for your OS (gcc / clang)
-- **ONNX Runtime 1.24.4**: The application handles the installation of required libraries for your platform automatically.
-  - **Windows**: Supports DirectML (GPU DirectX 12).
-  - **macOS**: Supports CoreML (Apple Silicon via `CoreML_V2`).
-  - **Linux**: Standard CPU/OpenVINO or CUDA (manual config).
-
-### Build
-
-```bash
-git clone https://github.com/<your-org>/codetextor.git
-cd codetextor
-wails3 build
-````
-
-### Run
-
-```bash
-./build/bin/codetextor
-```
-
-or in dev mode:
-
-```bash
-wails3 dev
-```
-
-CodeTextor will launch both the local web UI and the MCP server.
-
-### ONNX Runtime & GPU Setup
-
-CodeTextor simplifies the hardware acceleration setup by automating the management of ONNX Runtime libraries and **optimizing GPU resource allocation**.
-
-#### 🚀 GPU & VRAM Optimization
-
-CodeTextor includes a **VRAM-aware indexing engine** that automatically scales batch sizes based on available GPU memory (using power-of-2 alignment) and prioritizes real-time user actions (like semantic search) over background indexing to ensure maximum responsiveness.
-
-#### 1. Recommended: Automatic Setup (UI)
-
-The most efficient way to configure the environment on **Windows**, **macOS**, and **Linux** is:
-
-1. Launch CodeTextor.
-2. Go to **Settings → Projects**.
-3. Click the **"Download and Install Runtime"** button.
-4. **Restart CodeTextor** to apply the changes.
-
-The application securely fetches the appropriate NuGet or GitHub assets (including `DirectML.dll` on Windows), verifies their integrity via SHA256, and installs them in the local configuration folder.
-
-#### 2. Advanced: NVIDIA CUDA (Manual)
-
-For high-performance scenarios on NVIDIA hardware:
-
-- **Download**: Use the `onnxruntime-win-x64-gpu-1.24.4.zip` from [GitHub Releases](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.4).
-- **Requirements**: Requires [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads) and [cuDNN 9.x](https://developer.nvidia.com/cudnn) installed on your system.
-- **Environment**: Ensure CUDA and cuDNN `bin` directories are in your system `PATH`.
-- **Configure**: Manually select the `onnxruntime.dll` path in the Settings modal.
-
-#### 3. Setup Summary
-
-1. Configure **ONNX runtime path** (automatic via "Download" or manual via file picker).
-2. **Restart CodeTextor** to apply changes.
-3. Download embedding models from **Indexing → Embedding model**.
-
----
-
-## 🧠 Using the MCP API
-
-CodeTextor ships a streamable **HTTP** MCP server. Point your client to:
-
-```bash
 http://127.0.0.1:3030/mcp/<projectId>
 ```
 
-`<projectId>` must be a valid project ID; calls to the root endpoint are rejected. The host/port and auto-start toggle live in the **MCP** tab inside the app.
+From the **MCP** view in the app, you can automatically configure your workspace with one click (preserving any existing servers):
 
-| Tool | Description |
-| ---- | ----------- |
-| `getProjectDetails` | High-level overview (main languages, packages, entry points) and project statistics |
-| `listFiles` | Explore the project structure with detailed file statistics and language detection |
-| `search` | Semantic natural language search (results grouped by file) |
-| `semanticSearchFiles` | Suggests the most relevant files (returns node IDs and similarity) |
-| `outline` | Hierarchical symbol tree (classes, functions) for a file |
-| `nodeSource` | Robust source snippets for an ARRAY of IDs (supports fuzzy matching) |
-| `getRecentChanges` | Recently modified (VCS) and indexed (DB) files |
-| `grepSearch` | Literal or regex search (OS-independent). Returns compact tabular results [File, Line, Content]. |
-| `findReferences` | Find all locations where a symbol is referenced or used |
-| `getCallGraph` | Get the hierarchical call relationships for a specific function |
-| `findTodos` | Instantly surface all TODO, FIXME, and HACK comments across the project |
-| `getPackageGraph` | Get a high-level overview of package dependencies and coupling |
-| `findImplementations` | Discover all classes or interfaces that implement a specific interface |
+- **Antigravity** — Installs a versioned project plugin (`.agents/plugins/codetextor-<slug>/`) with MCP config, rules, and skill.
+- **Workspace Skill** — Installs `.agents/skills/codetextor/SKILL.md` to guide agents toward token-efficient indexed lookups.
+- **Claude Code** — Updates `.mcp.json`
+- **Gemini CLI** — Updates `.gemini/settings.json`
+- **Cursor** — Updates `.cursor/mcp.json`
+- **VS Code** — Updates `.vscode/mcp.json`
+- **Codex CLI** — Updates `.codex/config.toml`
 
-Example Codex CLI config (`~/.codex/config.toml`):
+<details>
+<summary><strong>Manual configuration examples</strong></summary>
 
-```toml
-[mcp_servers.codetextor]
-url = "http://127.0.0.1:3030/mcp/<projectId>"
-transport = "http"
-enabled = true
-
-[features]
-rmcp_client = true
-```
-
-Example Gemini CLI (Command line):
+**Claude Code CLI**
 
 ```bash
-gemini mcp add --transport http codetextor-<projectId> http://127.0.0.1:3030/mcp/<projectId>
+claude mcp add --transport http codetextor-<projectId> http://127.0.0.1:3030/mcp/<projectId>
 ```
 
-Example Antigravity / Gemini CLI (`mcp_config.json`):
+**Codex CLI** (`.codex/config.toml` or `~/.codex/config.toml`)
+
+```toml
+[mcp_servers.codetextor-<projectId>]
+url = "http://127.0.0.1:3030/mcp/<projectId>"
+```
+
+**Antigravity / Gemini CLI** (`mcp_config.json`)
 
 ```json
 {
   "mcpServers": {
     "codetextor-<projectId>": {
-      "serverURL": "http://127.0.0.1:3030/mcp/<projectId>"
+      "url": "http://127.0.0.1:3030/mcp/<projectId>"
     }
   }
 }
 ```
 
----
-
-## 📚 Documentation
-
-Developer and contributor documentation lives under [`/docs`](./docs):
-
-- [`DEV_GUIDE.md`](./docs/DEV_GUIDE.md) — detailed architecture, coding standards, and LLM collaboration rules
-- `API_REFERENCE.md` — system overview diagrams and data flows
-- `ARCHITECTURE.md` — system overview diagrams and data flows
+</details>
 
 ---
 
-## 🧩 Design Principles
+## MCP Tools at a Glance
 
-- **Local-first:** runs entirely on your machine
-- **Modular:** each subsystem in its own package
-- **Transparent:** all data and embeddings are inspectable
-- **Extensible:** Customize extraction logic instantly via TOML. Adding a completely new language requires a simple one-time grammar registration in the Go backend.
-- **Readable:** written for humans *and* LLMs — every function documented
+CodeTextor exposes **15 read-only tools** designed for low token overhead:
 
----
+| Category | Tools |
+| --- | --- |
+| **Explore & Orient** | `getProjectDetails`, `listFiles`, `getRecentChanges` |
+| **Search & Read** | `search`, `semanticSearchFiles`, `grepSearch`, `outline`, `nodeSource` |
+| **Analyze Impact** | `findReferences`, `getCallGraph`, `findImplementations`, `getPackageGraph` |
+| **Health & Cleanup** | `getProjectAnalytics`, `findTodos`, `findUnreferencedSymbols` |
 
-## 🧑‍💻 Contributing
-
-Pull requests and ideas are welcome!
-Please read the [Developer Guide](./docs/DEV_GUIDE.md) before contributing.
-
-- Write all code and comments in **English**.
-- Use **modular design** and split large files into logical parts.
-- Document every function (including arrow or anonymous ones).
-- Keep code clean, readable, and deterministic.
+See [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) for input parameters, output schemas, and examples.
 
 ---
 
-## 📜 License
+## Supported Languages
+
+**23 built-in declarative TOML parser configurations** out of the box:
+
+| Category | Languages |
+| --- | --- |
+| **Backend & Systems** | Go, Java, Python, PHP, Rust, Kotlin, Swift, Dart, C, C++, C#, SQL, Bash, PowerShell |
+| **Web & Frontend** | JavaScript, JSX, TypeScript, TSX, Vue, CSS, HTML |
+| **Data & Docs** | Markdown, JSON |
+
+*Extraction rules can be customized via TOML without recompiling. See [`docs/ADDING_LANGUAGES.md`](./docs/ADDING_LANGUAGES.md) to add a new grammar.*
+
+---
+
+## Build from Source
+
+### Prerequisites
+
+- [Go ≥ 1.26](https://go.dev/)
+- [Node.js ≥ 20](https://nodejs.org/)
+- [Wails v3](https://v3.wails.io/) (`wails3` CLI)
+- A C compiler toolchain for your OS (`gcc` / `clang`)
+
+### Build & Run
+
+```bash
+git clone https://github.com/Alcarin/CodeTextor.git
+cd codetextor
+wails3 build
+./build/bin/codetextor
+```
+
+For local development with hot reload:
+
+```bash
+wails3 dev
+```
+
+<details>
+<summary><strong>Embedding Runtimes & GPU Acceleration Notes</strong></summary>
+
+- **Automatic Setup (Recommended):** Open **Settings** inside CodeTextor and click **Download & Install** for **ONNX Runtime** (`1.24.4`) or **llama.cpp** (`v1.2.0 / b13368`). All downloads are verified via SHA256 and stored locally.
+- **Hardware Acceleration:**
+  - **Windows:** DirectML (ONNX) with automatic discrete GPU selection, or Vulkan (llama.cpp).
+  - **macOS:** CoreML (ONNX) or Metal (llama.cpp) on Apple Silicon.
+  - **Linux:** CPU/OpenVINO/CUDA (ONNX) or Vulkan (llama.cpp).
+- **Manual NVIDIA CUDA (ONNX):** Install [CUDA Toolkit 12.x](https://developer.nvidia.com/cuda-downloads) and [cuDNN 9.x](https://developer.nvidia.com/cudnn), download `onnxruntime-win-x64-gpu-1.24.4.zip` from [Microsoft ONNX Runtime Releases](https://github.com/microsoft/onnxruntime/releases/tag/v1.24.4), and select `onnxruntime.dll` in **Settings**.
+
+</details>
+
+---
+
+## Documentation
+
+| Guide | What's inside |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | High-level system design, pipelines, storage, static analysis & UI architecture |
+| [`docs/API_REFERENCE.md`](./docs/API_REFERENCE.md) | Complete specification of the HTTP MCP server and all 15 tools |
+| [`docs/DESIGN_SYSTEM.md`](./docs/DESIGN_SYSTEM.md) | Visual tokens, UI primitives, and frontend guardrails |
+| [`docs/ADDING_LANGUAGES.md`](./docs/ADDING_LANGUAGES.md) | How to customize or add Tree-sitter language parsers |
+| [`docs/DEV_GUIDE.md`](./docs/DEV_GUIDE.md) | Coding standards, workflows, and contributor guide |
+| [`docs/TI_TOOL.md`](./docs/TI_TOOL.md) | Tree-sitter Inspector CLI debugging guide |
+| [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) | User-facing release history |
+
+---
+
+## Project Layout
+
+```text
+app.go / main.go     → Wails v3 desktop entry point & bindings
+backend/             → Parsing (Tree-sitter), indexing, embeddings, SQLite-vec store & MCP server
+frontend/            → Vue 3 + TypeScript + Tailwind CSS v4 desktop interface
+vendor_updates/      → Cross-platform Tree-sitter grammar sync scripts
+docs/                → Architecture, API reference, guides & changelog
+```
+
+---
+
+## Contributing
+
+Contributions, bug reports, and ideas are welcome! Please read [`docs/DEV_GUIDE.md`](./docs/DEV_GUIDE.md) before opening a pull request.
+
+- Run backend checks from the repo root: `go test ./...`
+- Run frontend checks from `frontend/`: `npm run lint:ui && npm run type-check && npm run test:unit`
+
+---
+
+## License
 
 CodeTextor is released under the **MIT License**.
 
 ---
 
-## 💬 Acknowledgments
+## Acknowledgments
 
-Built with ❤️ using:
+Built with [Tree-sitter](https://tree-sitter.github.io/tree-sitter/), [SQLite-vec](https://github.com/asg017/sqlite-vec), [Wails](https://wails.io/), [ONNX Runtime](https://onnxruntime.ai/), [llama.cpp](https://github.com/ggml-org/llama.cpp), and the [Model Context Protocol](https://modelcontextprotocol.io/).
 
-- [Tree-sitter](https://tree-sitter.github.io/tree-sitter/)
-- [SQLite-vec](https://github.com/asg017/sqlite-vec)
-- [Wails](https://wails.io/)
-- [MCP Protocol](https://modelcontextprotocol.io/)
-
----
-
-> *“Code should be easy to read — even for machines that read it to help us.”*
-> — *CodeTextor Manifesto*
-
----
+<div align="center">
+  <sub><em>“Code should be easy to read — even for machines that read it to help us.”</em></sub>
+</div>

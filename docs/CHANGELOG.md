@@ -1,7 +1,5 @@
 # Changelog
 
-**Note:** Project has reached its first stable development release (v0.1.0).
-
 All notable user-facing changes to CodeTextor will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
@@ -9,23 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-26
+
 ### Added
 
-- **Indexing Progress Persistence**: Processed and expected file counts are now persisted in the project-specific SQLite database. This ensures that the indexing progress bar remains accurate and persistent in the project list across application restarts and reloads.
-- **Persistent View Mode**: Implemented `localStorage` persistence for the project view mode (`grid` vs `table`). The application now remembers the user's last chosen view preference globally.
+- **One-Click AI & IDE Integration**: Connect your favorite coding assistants directly from the **MCP** tab without manually editing config files:
+  - Install the **Antigravity Plugin** and **Workspace Skill** into your project with built-in update detection.
+  - Automatically add CodeTextor to **Claude Code**, **Gemini CLI**, **Cursor**, **VS Code**, and **Codex CLI** while preserving your existing server configurations.
+- **New `llama.cpp` Support (GGUF Models)**: Run local GGUF embedding models with automatic one-click runtime setup and GPU acceleration (Vulkan on Windows/Linux, Metal on macOS), with seamless CPU fallback when needed.
+- **31 Ready-to-Use Embedding Models**: Browse and download from an expanded catalog covering lightweight, multilingual, and code-specialized models — including Qwen3 Embedding, EmbeddingGemma, BGE-M3, Snowflake Arctic Embed v2, Nomic Embed Code, and Jina Code.
+- **Interactive Analytics Dashboard**: Explore your codebase at a glance in the new **Stats** view with interactive charts for language breakdown, symbol distribution, file sizes, documentation coverage, and code health metrics.
+- **New Insights & Cleanup Tools for AI Agents**:
+  - **Project Analytics**: Get a compact summary of codebase size, structure, health, and dependencies.
+  - **Dead-Code Discovery**: Quickly locate unused functions and methods across your project.
+- **Automatic Database Cleanup**: Project databases are now automatically compacted after resets and large deletions to keep disk usage lean.
+- **Persistent Progress & Preferences**: Indexing progress and your preferred Projects layout (grid or table) are remembered across restarts.
 
-### Changed
+### Improved
 
-- **Project Card UI Optimization**: Refactored the `ProjectCard` layout using Flexbox to ensure consistent vertical alignment. Action buttons are now always anchored to the bottom of the card, regardless of description length.
-- **Project Card Metadata Refinement**: Removed redundant "ID" and "Database" rows from the project cards to reduce visual noise and highlight relevant project information.
-- **Improved Progress Visualization**: Relocated the progress bar from the card header to the technical details section. Added a textual status label ("Indexed" or "Indexing") next to the bar to match the overall design system.
-- **Indexing Pipeline Telemetry**: Introduced highly granular logging to explicitly time hardware boundaries, separating "Tree-sitter Parsing" durations from "GPU Inference" speeds to pinpoint long-running file parsing bottlenecks.
+- **Redesigned Desktop Experience**: A cleaner, modern dark interface featuring a frameless window, collapsible sidebar navigation, dedicated **Settings** and **Project Configuration** views, and faster access to per-project options.
+- **Faster & More Responsive Indexing**: Smarter GPU selection on dual-GPU machines, better handling of large files, and prioritized semantic search so searches stay fast even while indexing is running in the background.
+- **Better Code Exploration**: Improved **Outline** and **Chunks** views with on-demand syntax highlighting, smarter size sorting, and direct links back to the **Indexing** view.
+- **Clearer Project Cards**: More consistent layout with aligned actions, cleaner metadata, and clearer indexing status indicators.
+- **Upgraded Desktop Platform**: Updated the underlying desktop runtime and dependencies for improved stability and cross-platform consistency.
 
-### Changed
+### Fixed
 
-- **Robust Pipeline Backpressure**: Hardened the multi-stage system by sizing `tokenChan` buffers explicitly to `batchSize * 2`. This creates natural suspension for CPU thread workers, guaranteeing RAM safety (Zero-OOM) during the chunking of monolithic files.
-- **Safe Eco-Mode Shutdown**: Implemented `PendingWork() == 0` validation for unloading models. Graceful closure defers channel lifecycle termination to the Garbage Collector, formally eliminating unrecoverable `send on closed channel` panics during heavy Wails shutdown/eco-mode execution.
-- **Deterministic Tokenization**: Bound the embedding `tokenizerWorker` to a single isolated goroutine. While this causes a serialization bottleneck on extreme batch dimensions, it eradicates index-out-of-range C-pointer race conditions seen in the `sugarme` BPE concurrent routines format, permanently addressing background timeout fatal crashes.
+- **Greater Stability Under Heavy Workloads**: Eliminated crashes and stalls during large codebase indexing, background updates, and safe shutdown when unloading models.
 
 ## [0.1.0] - 2026-04-10
 
