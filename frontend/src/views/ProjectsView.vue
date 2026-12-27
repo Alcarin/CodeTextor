@@ -91,10 +91,11 @@ onMounted(() => {
     if (!p) return;
 
     const wasIndexing = p.isIndexing;
-    p.isIndexing = payload.status === 'indexing' || payload.status === 'linking';
+    const isLinking = payload.status === 'linking';
+    p.isIndexing = payload.status === 'indexing' || isLinking;
     if (!p.stats) {
       p.stats = {
-        totalFiles: payload.totalFiles,
+        totalFiles: payload.totalFiles ?? 0,
         totalChunks: 0,
         totalSymbols: 0,
         databaseSize: 0,
@@ -104,9 +105,18 @@ onMounted(() => {
       } as any;
     }
     if (p.stats) {
-      p.stats.totalFiles = payload.totalFiles;
-      p.stats.indexingProgress =
-        payload.totalFiles > 0 ? payload.processedFiles / payload.totalFiles : 0;
+      if (typeof payload.totalFiles === 'number' && payload.totalFiles >= 0 && !isLinking) {
+        p.stats.totalFiles = payload.totalFiles;
+      }
+      if (isLinking) {
+        const linkingTotal = payload.linkingTotal ?? 0;
+        p.stats.indexingProgress =
+          linkingTotal > 0 ? (payload.linkingProcessed ?? 0) / linkingTotal : 0;
+      } else {
+        const totalFiles = payload.totalFiles ?? p.stats.totalFiles ?? 0;
+        p.stats.indexingProgress =
+          totalFiles > 0 ? (payload.processedFiles ?? 0) / totalFiles : 0;
+      }
       if (payload.status === 'completed' || (wasIndexing && !p.isIndexing && payload.status === 'idle')) {
         p.stats.lastIndexedAtUnix = Math.floor(Date.now() / 1000);
       }

@@ -69,25 +69,27 @@ async function performSave(triggerReindex: boolean) {
     }
 
     if (triggerReindex) {
-      isReindexingAfterSave.value = true;
-      try {
-        await backend.reindexProject(saved.id);
-        toast.success(`Updated "${saved.name}" — reindexing started`);
-      } catch (error) {
-        console.error('Failed to reindex project after model change:', error);
-        toast.error(
-          `Updated "${saved.name}", but failed to start reindexing: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
-      } finally {
-        isReindexingAfterSave.value = false;
-      }
-
+      // Close the modal and navigate immediately so synchronous backend
+      // StopIndexer/ResetProjectData/GetFilePreviews do not freeze the dialog.
       isModelChangeConfirmOpen.value = false;
+      isReindexingAfterSave.value = false;
       const target = isCurrent ? 'indexing' : projectFormReturnView.value;
       projectFormTarget.value = null;
       navigateTo(target === 'project-form' ? 'projects' : target);
+
+      toast.info(`Updated "${saved.name}" — starting reindex…`);
+      void backend.reindexProject(saved.id)
+        .then(() => {
+          toast.success(`Reindexing started for "${saved.name}"`);
+        })
+        .catch((error) => {
+          console.error('Failed to reindex project after model change:', error);
+          toast.error(
+            `Updated "${saved.name}", but failed to start reindexing: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          );
+        });
       return;
     }
 

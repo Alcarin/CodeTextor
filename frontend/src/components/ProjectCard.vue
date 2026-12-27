@@ -54,6 +54,15 @@ const emit = defineEmits<{
 
       <dl class="space-y-1.5 text-xs">
         <div class="flex items-center justify-between gap-3">
+          <dt class="shrink-0 text-text-muted">Model</dt>
+          <dd
+            class="truncate font-mono text-text-secondary"
+            :title="project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel"
+          >
+            {{ project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel || '—' }}
+          </dd>
+        </div>
+        <div class="flex items-center justify-between gap-3">
           <dt class="shrink-0 text-text-muted">Root</dt>
           <dd class="truncate font-mono text-text-secondary" :title="project.config?.rootPath">
             {{ project.config?.rootPath || '—' }}

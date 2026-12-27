@@ -23,6 +23,7 @@ const emit = defineEmits<{
         <tr class="border-b border-border-subtle bg-surface-sidebar/70 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
           <th class="px-4 py-3">Status</th>
           <th class="px-4 py-3">Name</th>
+          <th class="px-4 py-3">Model</th>
           <th class="w-40 px-4 py-3">Progress</th>
           <th class="px-4 py-3">Created</th>
           <th class="px-4 py-3">Last Indexed</th>
@@ -50,6 +51,9 @@ const emit = defineEmits<{
               <Folder class="h-4 w-4 shrink-0 text-accent-hover" aria-hidden="true" />
               <span class="font-medium text-text-primary">{{ project.name }}</span>
             </div>
+          </td>
+          <td class="max-w-[180px] truncate px-4 py-3 font-mono text-text-secondary" :title="project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel">
+            {{ project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel || '—' }}
           </td>
           <td class="px-4 py-3">
             <UiProgressBar

@@ -406,7 +406,9 @@ func (c *EmbeddingCoordinator) acquire(ctx context.Context, meta *models.Embeddi
 				continue
 			case <-ctx.Done():
 				return nil, nil, ctx.Err()
-			case <-time.After(60 * time.Second):
+			case <-c.stopChan:
+				return nil, nil, fmt.Errorf("coordinator stopping")
+			case <-time.After(5 * time.Minute):
 				return nil, nil, fmt.Errorf("timeout waiting for embedding model %s initialization", meta.ID)
 			}
 		}

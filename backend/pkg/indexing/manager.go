@@ -3,13 +3,16 @@ package indexing
 import (
 	"CodeTextor/backend/internal/store"
 	"CodeTextor/backend/pkg/models"
+	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Manager manages the lifecycle of indexing jobs for all projects.
 type Manager struct {
 	projectIndexers map[string]*Indexer
+	projectDone     map[string]chan struct{}
 	progressMap     sync.Map // Safely stores map[string]*models.IndexingProgress
 	mu              sync.Mutex
 	eventEmitter    func(string, interface{})
@@ -19,6 +22,7 @@ type Manager struct {
 func NewManager(eventEmitter func(string, interface{})) *Manager {
 	return &Manager{
 		projectIndexers: make(map[string]*Indexer),
+		projectDone:     make(map[string]chan struct{}),
 		eventEmitter:    eventEmitter,
 	}
 }
@@ -52,11 +56,14 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 	newIndexer.WorkloadHooks = hooks
 	newIndexer.OnInitialScanComplete = onInitialScanComplete
 	newIndexer.OnFileIndexed = onFileIndexed
+	done := make(chan struct{})
 	m.projectIndexers[project.ID] = newIndexer
+	m.projectDone[project.ID] = done
 	m.progressMap.Store(project.ID, newIndexer.progress)
 
 	// Start the indexer in a goroutine
 	go func() {
+		defer close(done)
 		newIndexer.Run(files)
 		if onComplete != nil {
 			onComplete(newIndexer.progress.Status)
@@ -68,6 +75,7 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		// (it might have been replaced by another StartIndexer call)
 		if currentIndexer, exists := m.projectIndexers[project.ID]; exists && currentIndexer == newIndexer {
 			delete(m.projectIndexers, project.ID)
+			delete(m.projectDone, project.ID)
 		}
 		m.mu.Unlock()
 	}()
@@ -75,14 +83,30 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 	return nil
 }
 
-// StopIndexer stops the indexing job for a given project.
+// StopIndexer stops the indexing job for a given project and waits for its
+// goroutine to exit (up to a safety timeout) so callers such as ReindexProject
+// do not reset the database while the old indexer is still writing.
 func (m *Manager) StopIndexer(projectID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if indexer, exists := m.projectIndexers[projectID]; exists {
-		indexer.Stop()
+	indexer, exists := m.projectIndexers[projectID]
+	done := m.projectDone[projectID]
+	if exists {
 		delete(m.projectIndexers, projectID)
+		delete(m.projectDone, projectID)
+	}
+	m.mu.Unlock()
+
+	if !exists {
+		return
+	}
+
+	indexer.Stop()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			log.Printf("Warning: timed out waiting for indexer %s to stop", projectID)
+		}
 	}
 }
 

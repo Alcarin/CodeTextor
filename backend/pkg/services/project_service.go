@@ -943,7 +943,12 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 		return err
 	}
 
-	// Ensure no indexer is running while we wipe data.
+	// Validate runtime/model readiness BEFORE stopping the running indexer or wiping existing data.
+	if err := s.validateEmbeddingReady(project); err != nil {
+		return fmt.Errorf("failed to initialize embedding model: %w", err)
+	}
+
+	// Ensure no indexer is running while we wipe data (waits for the previous goroutine to exit).
 	s.indexerManager.StopIndexer(projectID)
 
 	vectorStore, err := s.GetVectorStore(project.ID)
@@ -953,10 +958,6 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 
 	if err := vectorStore.ResetProjectData(); err != nil {
 		return fmt.Errorf("failed to reset index for %s: %w", projectID, err)
-	}
-
-	if err := s.validateEmbeddingReady(project); err != nil {
-		return fmt.Errorf("failed to initialize embedding model: %w", err)
 	}
 
 	effectiveConfig := s.effectiveProjectConfig(projectID, project.Config)
