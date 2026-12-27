@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronDown, Cpu, Layers } from '@lucide/vue';
+import { Check, ChevronDown } from '@lucide/vue';
 import {
   SelectContent,
   SelectGroup,
@@ -14,7 +14,15 @@ import {
   SelectViewport,
 } from 'reka-ui';
 import { computed } from 'vue';
+import {
+  cleanModelDisplayName,
+  getEmbeddingEngineMeta,
+  isFastEmbedModel,
+  resolveEmbeddingEngine,
+  type EmbeddingEngineKey,
+} from '../../lib/embeddingEngine';
 import type { EmbeddingModelInfo } from '../../types';
+import EngineIcon from '../embedding/EngineIcon.vue';
 import { UiBadge } from '../ui';
 
 const props = withDefaults(
@@ -36,17 +44,12 @@ const emit = defineEmits<{
   'update:modelValue': [value: string];
 }>();
 
-const cleanName = (model: EmbeddingModelInfo) => {
-  const raw = model.displayName || model.id;
-  return raw.replace(/^llama\.cpp\s*[-–·]\s*/i, '').replace(/^FastEmbed\s*[-–·]\s*/i, '');
-};
+const cleanName = (model: EmbeddingModelInfo) =>
+  cleanModelDisplayName(model.displayName, model.id);
 
-const backendMeta = (backend?: string) => {
-  const key = (backend || '').toLowerCase();
-  if (key === 'llamacpp') return { label: 'llama.cpp', variant: 'accent' as const };
-  if (key === 'onnx') return { label: 'ONNX', variant: 'info' as const };
-  if (key === 'fastembed') return { label: 'FastEmbed', variant: 'neutral' as const };
-  return { label: backend || 'Other', variant: 'neutral' as const };
+const backendMeta = (backend?: string, sourceType?: string) => {
+  const meta = getEmbeddingEngineMeta(backend, sourceType);
+  return { label: meta.shortLabel, variant: meta.badgeVariant };
 };
 
 const qualityVariant = (quality?: string) => {
@@ -59,19 +62,18 @@ const qualityVariant = (quality?: string) => {
 const groups = computed(() => {
   const llamaCpp: EmbeddingModelInfo[] = [];
   const onnx: EmbeddingModelInfo[] = [];
-  const other: EmbeddingModelInfo[] = [];
 
   for (const model of props.models) {
-    const b = (model.backend || '').toLowerCase();
-    if (b === 'llamacpp') llamaCpp.push(model);
-    else if (b === 'onnx') onnx.push(model);
-    else other.push(model);
+    if (resolveEmbeddingEngine(model.backend, model.sourceType) === 'llamacpp') {
+      llamaCpp.push(model);
+    } else {
+      onnx.push(model);
+    }
   }
 
   return [
-    { key: 'llamacpp', label: 'llama.cpp', subtitle: 'GGUF Runtime', icon: Cpu, variant: 'accent' as const, items: llamaCpp },
-    { key: 'onnx', label: 'ONNX Runtime', subtitle: 'Local ONNX', icon: Layers, variant: 'info' as const, items: onnx },
-    { key: 'other', label: 'Other Backends', subtitle: '', icon: Layers, variant: 'neutral' as const, items: other },
+    { key: 'llamacpp' as EmbeddingEngineKey, label: 'llama.cpp', subtitle: 'GGUF Runtime', variant: 'accent' as const, items: llamaCpp },
+    { key: 'onnx' as EmbeddingEngineKey, label: 'ONNX Runtime', subtitle: 'Local ONNX', variant: 'info' as const, items: onnx },
   ].filter((g) => g.items.length > 0);
 });
 
@@ -93,8 +95,9 @@ const selectedModel = computed(() =>
     >
       <span v-if="isLoading" class="truncate text-xs text-text-muted">Loading models…</span>
       <span v-else-if="selectedModel" class="flex min-w-0 items-center gap-2">
-        <UiBadge :variant="backendMeta(selectedModel.backend).variant" size="sm">
-          {{ backendMeta(selectedModel.backend).label }}
+        <UiBadge :variant="backendMeta(selectedModel.backend, selectedModel.sourceType).variant" size="sm">
+          <EngineIcon :backend="selectedModel.backend" :source-type="selectedModel.sourceType" class="h-3.5 w-3.5" />
+          {{ backendMeta(selectedModel.backend, selectedModel.sourceType).label }}
         </UiBadge>
         <span class="truncate text-sm font-medium text-text-primary">
           {{ cleanName(selectedModel) }}
@@ -129,7 +132,7 @@ const selectedModel = computed(() =>
             <SelectGroup>
               <SelectLabel class="flex items-center justify-between gap-2 px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                 <span class="inline-flex items-center gap-1.5">
-                  <component :is="group.icon" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <EngineIcon :engine="group.key" class="h-4 w-4" />
                   <span>{{ group.label }}</span>
                   <span v-if="group.subtitle" class="font-normal normal-case tracking-normal text-text-muted/80">
                     · {{ group.subtitle }}
@@ -153,6 +156,9 @@ const selectedModel = computed(() =>
                 </SelectItemText>
 
                 <span class="flex shrink-0 items-center gap-1.5">
+                  <UiBadge v-if="isFastEmbedModel(model.backend, model.sourceType)" variant="neutral" size="sm">
+                    FastEmbed
+                  </UiBadge>
                   <UiBadge
                     v-if="model.codeQuality"
                     :variant="qualityVariant(model.codeQuality)"

@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { Download } from '@lucide/vue';
 import { computed } from 'vue';
+import {
+  cleanModelDisplayName,
+  getEmbeddingEngineMeta,
+  isFastEmbedModel,
+} from '../../lib/embeddingEngine';
 import { formatBytes } from '../../lib/formatters';
 import type { EmbeddingModelInfo } from '../../types';
 import { UiBadge, UiButton, UiProgressBar } from '../ui';
+import EngineIcon from './EngineIcon.vue';
 
 const props = defineProps<{
   model: EmbeddingModelInfo;
@@ -18,10 +24,17 @@ const emit = defineEmits<{
   download: [modelId: string];
 }>();
 
-const cleanDisplayName = computed(() => {
-  const raw = props.model.displayName || props.model.id;
-  return raw.replace(/^llama\.cpp\s*[-–·]\s*/i, '').replace(/^FastEmbed\s*[-–·]\s*/i, '');
-});
+const cleanDisplayName = computed(() =>
+  cleanModelDisplayName(props.model.displayName, props.model.id)
+);
+
+const engineMeta = computed(() =>
+  getEmbeddingEngineMeta(props.model.backend, props.model.sourceType)
+);
+
+const isFastEmbed = computed(() =>
+  isFastEmbedModel(props.model.backend, props.model.sourceType)
+);
 
 const formattedDisk = computed(() =>
   props.model.diskSizeBytes ? formatBytes(props.model.diskSizeBytes) : '—'
@@ -51,10 +64,15 @@ const qualityVariant = computed(() => {
   <tr class="model-item border-b border-border-subtle transition-colors last:border-b-0 hover:bg-surface-sidebar/60">
     <td class="px-3 py-3 align-middle">
       <div class="flex flex-wrap items-center gap-1.5" :title="model.id">
+        <EngineIcon
+          :engine="engineMeta.key"
+          class="h-4 w-4 shrink-0 text-text-muted"
+          show-title
+        />
         <strong class="whitespace-nowrap text-xs font-semibold text-text-primary">
           {{ cleanDisplayName }}
         </strong>
-        <UiBadge v-if="model.backend === 'fastembed'" variant="neutral" size="sm">FastEmbed</UiBadge>
+        <UiBadge v-if="isFastEmbed" variant="neutral" size="sm">FastEmbed</UiBadge>
       </div>
       <UiProgressBar
         v-if="isDownloading"

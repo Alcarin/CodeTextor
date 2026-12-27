@@ -3,9 +3,14 @@ import { FolderOpen, RefreshCw, Settings2 } from '@lucide/vue';
 import { ref } from 'vue';
 import IndexedFilesTable from '../components/indexing/IndexedFilesTable.vue';
 import IndexingProgressCard from '../components/indexing/IndexingProgressCard.vue';
+import EngineIcon from '../components/embedding/EngineIcon.vue';
 import { UiButton, UiCard, UiConfirmDialog, UiEmptyState } from '../components/ui';
 import { useIndexingView } from '../composables/useIndexingView';
 import { useNavigation } from '../composables/useNavigation';
+import {
+  cleanModelDisplayName,
+  getEmbeddingEngineMeta,
+} from '../lib/embeddingEngine';
 
 const { navigateTo, openProjectForm, openFileInOutline, openFileInChunks } = useNavigation();
 const {
@@ -61,11 +66,28 @@ const handleConfirmReindex = async () => {
                 Embedding Model
               </span>
               <div class="mt-0.5 flex items-baseline gap-2 text-sm">
-                <strong class="font-semibold text-text-primary">
+                <strong
+                  class="inline-flex items-center gap-1.5 font-semibold text-text-primary"
+                  :title="
+                    currentProject.config.embeddingModelInfo
+                      ? getEmbeddingEngineMeta(
+                          currentProject.config.embeddingModelInfo.backend,
+                          currentProject.config.embeddingModelInfo.sourceType
+                        ).label
+                      : undefined
+                  "
+                >
+                  <EngineIcon
+                    v-if="currentProject.config.embeddingModelInfo"
+                    :backend="currentProject.config.embeddingModelInfo.backend"
+                    :source-type="currentProject.config.embeddingModelInfo.sourceType"
+                    class="h-4 w-4 shrink-0 text-text-muted"
+                  />
                   {{
-                    currentProject.config.embeddingModelInfo?.displayName ||
-                    currentProject.config.embeddingModel ||
-                    'None'
+                    cleanModelDisplayName(
+                      currentProject.config.embeddingModelInfo?.displayName,
+                      currentProject.config.embeddingModel
+                    ) || 'None'
                   }}
                 </strong>
                 <span class="font-mono text-xs text-text-secondary">

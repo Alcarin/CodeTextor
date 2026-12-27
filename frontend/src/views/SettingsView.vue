@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ArrowLeft, Cpu, Plug } from '@lucide/vue';
+import { ArrowLeft, Plug } from '@lucide/vue';
 import type { Component } from 'vue';
+import EngineIcon from '../components/embedding/EngineIcon.vue';
 import EmbeddingModelsSettings from '../components/EmbeddingModelsSettings.vue';
 import LlamaCppRuntimeSettingsCard from '../components/settings/LlamaCppRuntimeSettingsCard.vue';
 import McpAvailableToolsCard from '../components/settings/McpAvailableToolsCard.vue';
@@ -9,12 +10,14 @@ import McpServerStatusCard from '../components/settings/McpServerStatusCard.vue'
 import OnnxRuntimeSettingsCard from '../components/settings/OnnxRuntimeSettingsCard.vue';
 import { UiButton } from '../components/ui';
 import { useNavigation, type SettingsSectionId } from '../composables/useNavigation';
+import type { EmbeddingEngineKey } from '../lib/embeddingEngine';
 
 interface SettingsSection {
   id: SettingsSectionId;
   label: string;
   description: string;
-  icon: Component;
+  icon?: Component;
+  engine?: EmbeddingEngineKey;
 }
 
 interface SettingsGroup {
@@ -30,13 +33,13 @@ const sectionGroups: SettingsGroup[] = [
         id: 'llamacpp',
         label: 'llama.cpp',
         description: 'GGUF runtime and models',
-        icon: Cpu,
+        engine: 'llamacpp',
       },
       {
         id: 'onnx',
         label: 'ONNX Runtime',
-        description: 'FastEmbed runtime and models',
-        icon: Cpu,
+        description: 'ONNX and FastEmbed models',
+        engine: 'onnx',
       },
     ],
   },
@@ -90,21 +93,33 @@ const { settingsSection, goBack } = useNavigation();
               type="button"
               :aria-current="settingsSection === section.id ? 'true' : undefined"
               :class="[
-                'flex shrink-0 items-start gap-3 rounded-md border px-3 py-2.5 text-left transition-colors cursor-pointer',
+                'flex shrink-0 items-center gap-3 rounded-md border px-2.5 py-2 text-left transition-colors cursor-pointer',
                 settingsSection === section.id
                   ? 'border-accent-border bg-accent-subtle text-text-primary'
                   : 'border-transparent text-text-secondary hover:bg-surface-panel hover:text-text-primary',
               ]"
               @click="settingsSection = section.id"
             >
-              <component
-                :is="section.icon"
+              <span
                 :class="[
-                  'mt-0.5 h-4 w-4 shrink-0',
-                  settingsSection === section.id ? 'text-accent-hover' : 'text-text-muted',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors',
+                  settingsSection === section.id
+                    ? 'border-accent-border/60 bg-accent-subtle text-accent-hover'
+                    : 'border-border-subtle bg-surface-sidebar text-text-muted',
                 ]"
                 aria-hidden="true"
-              />
+              >
+                <EngineIcon
+                  v-if="section.engine"
+                  :engine="section.engine"
+                  class="h-4 w-4"
+                />
+                <component
+                  v-else
+                  :is="section.icon"
+                  class="h-4 w-4"
+                />
+              </span>
               <span class="min-w-0">
                 <span class="block text-sm font-medium">{{ section.label }}</span>
                 <span class="hidden text-[11px] text-text-muted lg:block">

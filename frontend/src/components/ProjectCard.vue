@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { ArrowRight, Folder, Pencil, Trash2 } from '@lucide/vue';
 import { cn } from '../lib/cn';
+import {
+  cleanModelDisplayName,
+  getEmbeddingEngineMeta,
+} from '../lib/embeddingEngine';
 import { formatRelativeDate } from '../lib/formatters';
 import type { Project } from '../types';
+import EngineIcon from './embedding/EngineIcon.vue';
 import { UiBadge, UiButton, UiCard, UiProgressBar } from './ui';
 
 defineProps<{
@@ -56,10 +61,27 @@ const emit = defineEmits<{
         <div class="flex items-center justify-between gap-3">
           <dt class="shrink-0 text-text-muted">Model</dt>
           <dd
-            class="truncate font-mono text-text-secondary"
-            :title="project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel"
+            class="flex min-w-0 items-center gap-1.5 font-mono text-text-secondary"
+            :title="
+              project.config?.embeddingModelInfo
+                ? `${getEmbeddingEngineMeta(project.config.embeddingModelInfo.backend, project.config.embeddingModelInfo.sourceType).label} · ${project.config.embeddingModelInfo.displayName || project.config.embeddingModel}`
+                : project.config?.embeddingModel
+            "
           >
-            {{ project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel || '—' }}
+            <EngineIcon
+              v-if="project.config?.embeddingModelInfo"
+              :backend="project.config.embeddingModelInfo.backend"
+              :source-type="project.config.embeddingModelInfo.sourceType"
+              class="h-4 w-4 shrink-0 text-text-muted"
+            />
+            <span class="truncate">
+              {{
+                cleanModelDisplayName(
+                  project.config?.embeddingModelInfo?.displayName,
+                  project.config?.embeddingModel
+                ) || '—'
+              }}
+            </span>
           </dd>
         </div>
         <div class="flex items-center justify-between gap-3">

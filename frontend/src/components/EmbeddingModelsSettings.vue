@@ -4,9 +4,11 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import { EMBEDDING_DOWNLOAD_PROGRESS_EVENT } from '../constants/events';
+import { resolveEmbeddingEngine } from '../lib/embeddingEngine';
 import type { EmbeddingModelInfo } from '../types';
 import EmbeddingModelForm, { type CustomModelFormData } from './embedding/EmbeddingModelForm.vue';
 import EmbeddingModelRow from './embedding/EmbeddingModelRow.vue';
+import EngineIcon from './embedding/EngineIcon.vue';
 import { UiAlert, UiButton, UiCard, UiEmptyState, UiSpinner } from './ui';
 
 interface EmbeddingDownloadProgressPayload {
@@ -20,8 +22,7 @@ const props = defineProps<{
   backendFilter?: 'llamacpp' | 'onnx';
 }>();
 
-const isLlamaCppModel = (model: EmbeddingModelInfo) =>
-  model.backend === 'llamacpp' || model.sourceType === 'gguf';
+const isLlamaCppModel = (model: EmbeddingModelInfo) => resolveEmbeddingEngine(model.backend, model.sourceType) === 'llamacpp';
 
 const filterMeta = {
   llamacpp: {
@@ -176,7 +177,12 @@ onBeforeUnmount(() => {
   <UiCard>
     <template #header>
       <div class="card-header flex w-full items-center justify-between gap-3">
-        <h4 class="text-sm font-semibold text-text-primary">{{ meta.title }}</h4>
+        <h4 class="flex items-center gap-2.5 text-sm font-semibold text-text-primary">
+          <span v-if="backendFilter" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-sidebar text-text-secondary">
+            <EngineIcon :engine="backendFilter" class="h-4 w-4" />
+          </span>
+          <span>{{ meta.title }}</span>
+        </h4>
         <UiButton variant="secondary" size="sm" :disabled="isSaving" @click="toggleAddForm">
           <X v-if="showAddForm" class="h-3.5 w-3.5" aria-hidden="true" />
           <Plus v-else class="h-3.5 w-3.5" aria-hidden="true" />

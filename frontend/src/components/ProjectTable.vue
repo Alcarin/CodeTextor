@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { ArrowRight, Folder, Pencil, Trash2 } from '@lucide/vue';
+import {
+  cleanModelDisplayName,
+  getEmbeddingEngineMeta,
+} from '../lib/embeddingEngine';
 import { formatRelativeDate } from '../lib/formatters';
 import type { Project } from '../types';
+import EngineIcon from './embedding/EngineIcon.vue';
 import { UiBadge, UiButton, UiProgressBar } from './ui';
 
 defineProps<{
@@ -52,8 +57,30 @@ const emit = defineEmits<{
               <span class="font-medium text-text-primary">{{ project.name }}</span>
             </div>
           </td>
-          <td class="max-w-[180px] truncate px-4 py-3 font-mono text-text-secondary" :title="project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel">
-            {{ project.config?.embeddingModelInfo?.displayName || project.config?.embeddingModel || '—' }}
+          <td
+            class="max-w-[180px] px-4 py-3 font-mono text-text-secondary"
+            :title="
+              project.config?.embeddingModelInfo
+                ? `${getEmbeddingEngineMeta(project.config.embeddingModelInfo.backend, project.config.embeddingModelInfo.sourceType).label} · ${project.config.embeddingModelInfo.displayName || project.config.embeddingModel}`
+                : project.config?.embeddingModel
+            "
+          >
+            <div class="flex min-w-0 items-center gap-1.5">
+              <EngineIcon
+                v-if="project.config?.embeddingModelInfo"
+                :backend="project.config.embeddingModelInfo.backend"
+                :source-type="project.config.embeddingModelInfo.sourceType"
+                class="h-4 w-4 shrink-0 text-text-muted"
+              />
+              <span class="truncate">
+                {{
+                  cleanModelDisplayName(
+                    project.config?.embeddingModelInfo?.displayName,
+                    project.config?.embeddingModel
+                  ) || '—'
+                }}
+              </span>
+            </div>
           </td>
           <td class="px-4 py-3">
             <UiProgressBar
