@@ -114,7 +114,7 @@ const selectedModel = computed(() =>
         </span>
       </span>
       <span v-else class="truncate text-xs text-text-muted">
-        {{ models.length === 0 ? 'No models available' : 'Select a model…' }}
+        {{ models.length === 0 ? 'No downloaded models' : 'Select a model…' }}
       </span>
       <ChevronDown class="h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
     </SelectTrigger>

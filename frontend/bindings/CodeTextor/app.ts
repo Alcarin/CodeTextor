@@ -34,6 +34,13 @@ export function CreateProject(req: services$0.CreateProjectRequest): $Cancellabl
 }
 
 /**
+ * DeleteEmbeddingModelDownload removes local artifacts for a model and resets it to pending.
+ */
+export function DeleteEmbeddingModelDownload(modelID: string): $CancellablePromise<models$0.EmbeddingModelInfo | null> {
+    return $Call.ByID(3744334228, modelID);
+}
+
+/**
  * DeleteProject deletes a project.
  * Exposed to frontend as: window.go.main.App.DeleteProject
  */

@@ -101,6 +101,7 @@ type ProjectServiceAPI interface {
 	ListEmbeddingModels() ([]*models.EmbeddingModelInfo, error)
 	SaveEmbeddingModel(model models.EmbeddingModelInfo) (*models.EmbeddingModelInfo, error)
 	DownloadEmbeddingModel(modelID string) (*models.EmbeddingModelInfo, error)
+	DeleteEmbeddingModelDownload(modelID string) (*models.EmbeddingModelInfo, error)
 	GetEmbeddingCapabilities() (*models.EmbeddingCapabilities, error)
 	GetONNXRuntimeSettings() (*models.ONNXRuntimeSettings, error)
 	UpdateONNXRuntimeSettings(path string) (*models.ONNXRuntimeSettings, error)
@@ -1178,7 +1179,7 @@ func refreshModelLocalStatus(meta *models.EmbeddingModelInfo) {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			meta.LocalPath = dir
 			meta.DownloadStatus = "ready"
-		} else if meta.DownloadStatus == "" {
+		} else if meta.DownloadStatus == "" || strings.EqualFold(meta.DownloadStatus, "pending") {
 			meta.DownloadStatus = "pending"
 		} else {
 			meta.DownloadStatus = "missing"
@@ -1207,7 +1208,7 @@ func refreshModelLocalStatus(meta *models.EmbeddingModelInfo) {
 				meta.TokenizerLocalPath = tokenizerPath
 			}
 		}
-	} else if meta.DownloadStatus == "" {
+	} else if meta.DownloadStatus == "" || strings.EqualFold(meta.DownloadStatus, "pending") {
 		meta.DownloadStatus = "pending"
 	} else {
 		meta.DownloadStatus = "missing"
@@ -1310,6 +1311,63 @@ func (s *ProjectService) DownloadEmbeddingModel(modelID string) (*models.Embeddi
 	}
 
 	return cloned, nil
+}
+
+// DeleteEmbeddingModelDownload removes locally downloaded artifacts for a model
+// and resets its catalog entry back to pending so it can be downloaded again.
+// Deletion is blocked if one or more projects are currently configured to use the model.
+func (s *ProjectService) DeleteEmbeddingModelDownload(modelID string) (*models.EmbeddingModelInfo, error) {
+	meta, err := s.configStore.GetEmbeddingModel(modelID)
+	if err != nil {
+		return nil, err
+	}
+
+	projects, err := s.ListProjects()
+	if err != nil {
+		return nil, fmt.Errorf("failed to check project usage for model %s: %w", modelID, err)
+	}
+	var usedBy []string
+	trimmedID := strings.TrimSpace(modelID)
+	for _, project := range projects {
+		if project == nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(project.Config.EmbeddingModel), trimmedID) {
+			name := strings.TrimSpace(project.Name)
+			if name == "" {
+				name = project.ID
+			}
+			usedBy = append(usedBy, name)
+		}
+	}
+	if len(usedBy) > 0 {
+		return nil, fmt.Errorf(
+			"cannot delete embedding model %s: currently used by %d project(s): %s",
+			modelID,
+			len(usedBy),
+			strings.Join(usedBy, ", "),
+		)
+	}
+
+	// Release any cached runtime/session handles before removing files on disk.
+	if s.coordinator != nil {
+		s.coordinator.InvalidateModel(modelID)
+	}
+
+	if err := embedding.RemoveLocalArtifacts(meta); err != nil {
+		return nil, err
+	}
+
+	metaClone := meta.Clone()
+	metaClone.LocalPath = ""
+	metaClone.TokenizerLocalPath = ""
+	metaClone.DownloadStatus = "pending"
+
+	if err := s.configStore.UpsertEmbeddingModel(metaClone); err != nil {
+		return nil, err
+	}
+
+	return metaClone, nil
 }
 
 // DownloadONNXRuntime downloads and installs the ONNX Runtime library.

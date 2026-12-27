@@ -100,7 +100,9 @@ export function useProjectForm(projectRef: Ref<Project | null | undefined>) {
         backend.listEmbeddingModels(),
         backend.getEmbeddingCapabilities(),
       ]);
-      embeddingModels.value = catalog || [];
+      embeddingModels.value = (catalog || []).filter(
+        (m) => (m.downloadStatus || '').toLowerCase() === 'ready'
+      );
       embeddingCapabilities.value = caps || null;
       if (!selectedEmbeddingModelId.value && embeddingModels.value.length > 0) {
         selectedEmbeddingModelId.value = embeddingModels.value[0].id;

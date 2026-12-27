@@ -303,6 +303,9 @@ export const backend = {
   async downloadEmbeddingModel(modelId: string): Promise<models.EmbeddingModelInfo> {
     return App.DownloadEmbeddingModel(modelId) as Promise<models.EmbeddingModelInfo>
   },
+  async deleteEmbeddingModelDownload(modelId: string): Promise<models.EmbeddingModelInfo> {
+    return App.DeleteEmbeddingModelDownload(modelId) as Promise<models.EmbeddingModelInfo>
+  },
 
   async search(projectId: string, query: string, k: number): Promise<SearchResponse> {
     return (await App.Search(projectId, query, k)) as unknown as SearchResponse

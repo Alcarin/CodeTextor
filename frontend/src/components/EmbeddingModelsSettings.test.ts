@@ -7,6 +7,8 @@ const backendMock = vi.hoisted(() => ({
   listEmbeddingModels: vi.fn(),
   saveEmbeddingModel: vi.fn(),
   downloadEmbeddingModel: vi.fn(),
+  deleteEmbeddingModelDownload: vi.fn(),
+  listProjects: vi.fn(),
 }));
 
 vi.mock('../api/backend', () => ({
@@ -57,9 +59,14 @@ describe('EmbeddingModelsSettings.vue', () => {
       ...sampleModels[1],
       downloadStatus: 'ready',
     });
+    backendMock.deleteEmbeddingModelDownload.mockResolvedValue({
+      ...sampleModels[0],
+      downloadStatus: 'pending',
+    });
+    backendMock.listProjects.mockResolvedValue([]);
   });
 
-  it('lists models and shows Download only for non-ready models', async () => {
+  it('lists models and shows Delete only for ready models and Download for non-ready models', async () => {
     const wrapper = mount(EmbeddingModelsSettings);
     await flushPromises();
 
@@ -67,18 +74,63 @@ describe('EmbeddingModelsSettings.vue', () => {
     expect(items).toHaveLength(2);
     expect(items[0].text()).toContain('E5 Base Multilingual');
     expect(items[0].text()).toContain('Ready');
-    expect(items[0].find('button').exists()).toBe(false);
+    expect(items[0].find('button[aria-label="Delete downloaded files for E5 Base Multilingual"]').exists()).toBe(true);
+    expect(items[0].find('button').text()).not.toContain('Download');
 
     expect(items[1].text()).toContain('BGE Small');
     expect(items[1].text()).not.toContain('Available');
     expect(items[1].find('button').text()).toBe('Download');
   });
 
+  it('deletes a ready model download and reloads catalog', async () => {
+    const wrapper = mount(EmbeddingModelsSettings);
+    await flushPromises();
+
+    await wrapper
+      .find('button[aria-label="Delete downloaded files for E5 Base Multilingual"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(backendMock.deleteEmbeddingModelDownload).toHaveBeenCalledWith('e5-base');
+    expect(backendMock.listEmbeddingModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks deletion and shows modal when a model is used by projects', async () => {
+    backendMock.listProjects.mockResolvedValue([
+      {
+        id: 'proj-alpha',
+        name: 'Alpha Project',
+        config: { embeddingModel: 'e5-base' },
+      },
+      {
+        id: 'proj-beta',
+        name: 'Beta Project',
+        config: { embeddingModel: 'other-model' },
+      },
+    ]);
+
+    const wrapper = mount(EmbeddingModelsSettings, { attachTo: document.body });
+    await flushPromises();
+
+    await wrapper
+      .find('button[aria-label="Delete downloaded files for E5 Base Multilingual"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(backendMock.deleteEmbeddingModelDownload).not.toHaveBeenCalled();
+    const bodyText = document.body.textContent || '';
+    expect(bodyText).toContain('Cannot Delete Model');
+    expect(bodyText).toContain('Alpha Project');
+    expect(bodyText).not.toContain('Beta Project');
+    wrapper.unmount();
+  });
+
   it('downloads a pending model and reloads catalog', async () => {
     const wrapper = mount(EmbeddingModelsSettings);
     await flushPromises();
 
-    await wrapper.find('.model-item button').trigger('click');
+    const items = wrapper.findAll('.model-item');
+    await items[1].find('button').trigger('click');
     await flushPromises();
 
     expect(backendMock.downloadEmbeddingModel).toHaveBeenCalledWith('bge-small');

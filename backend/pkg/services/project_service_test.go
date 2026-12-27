@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"CodeTextor/backend/pkg/models"
@@ -141,5 +142,36 @@ func TestDeleteProject(t *testing.T) {
 	}
 	if len(projects) != 0 {
 		t.Errorf("Expected 0 projects, got %d", len(projects))
+	}
+}
+
+func TestDeleteEmbeddingModelDownload_BlockedWhenUsedByProject(t *testing.T) {
+	service, cleanup := setupTestService(t)
+	defer cleanup()
+
+	modelID := "fastembed/bge-small-en-v1.5"
+	if _, err := service.SaveEmbeddingModel(models.EmbeddingModelInfo{
+		ID:             modelID,
+		DisplayName:    "Test In Use Model",
+		Backend:        "fastembed",
+		Dimension:      384,
+		DownloadStatus: "ready",
+	}); err != nil {
+		t.Fatalf("failed to save embedding model: %v", err)
+	}
+
+	project := createProject(t, service, "Active Project")
+	cfg := project.Config
+	cfg.EmbeddingModel = modelID
+	if _, err := service.UpdateProjectConfig(project.ID, cfg); err != nil {
+		t.Fatalf("failed to update project config: %v", err)
+	}
+
+	_, err := service.DeleteEmbeddingModelDownload(modelID)
+	if err == nil {
+		t.Fatalf("expected error deleting model used by project, got nil")
+	}
+	if !strings.Contains(err.Error(), "Active Project") {
+		t.Fatalf("expected error to mention blocking project name, got: %v", err)
 	}
 }

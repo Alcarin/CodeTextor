@@ -42,7 +42,8 @@ type MockProjectServiceAPI struct {
 	GetAllProjectsStatsFunc      func() (*models.ProjectStats, error)
 	ListEmbeddingModelsFunc      func() ([]*models.EmbeddingModelInfo, error)
 	SaveEmbeddingModelFunc       func(model models.EmbeddingModelInfo) (*models.EmbeddingModelInfo, error)
-	DownloadEmbeddingModelFunc   func(modelID string) (*models.EmbeddingModelInfo, error)
+	DownloadEmbeddingModelFunc       func(modelID string) (*models.EmbeddingModelInfo, error)
+	DeleteEmbeddingModelDownloadFunc func(modelID string) (*models.EmbeddingModelInfo, error)
 	GetEmbeddingCapabilitiesFunc func() (*models.EmbeddingCapabilities, error)
 	GetONNXRuntimeSettingsFunc   func() (*models.ONNXRuntimeSettings, error)
 	UpdateONNXRuntimeSettingsFunc func(path string) (*models.ONNXRuntimeSettings, error)
@@ -243,6 +244,12 @@ func (m *MockProjectServiceAPI) SaveEmbeddingModel(model models.EmbeddingModelIn
 func (m *MockProjectServiceAPI) DownloadEmbeddingModel(modelID string) (*models.EmbeddingModelInfo, error) {
 	if m.DownloadEmbeddingModelFunc != nil {
 		return m.DownloadEmbeddingModelFunc(modelID)
+	}
+	return nil, nil
+}
+func (m *MockProjectServiceAPI) DeleteEmbeddingModelDownload(modelID string) (*models.EmbeddingModelInfo, error) {
+	if m.DeleteEmbeddingModelDownloadFunc != nil {
+		return m.DeleteEmbeddingModelDownloadFunc(modelID)
 	}
 	return nil, nil
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Settings2 } from '@lucide/vue';
 import type { EmbeddingModelInfo } from '../../types';
-import { UiFormField, UiSwitch } from '../ui';
+import { UiAlert, UiButton, UiFormField, UiSwitch } from '../ui';
 import EmbeddingModelSelect from './EmbeddingModelSelect.vue';
 import ProjectScopeSection from './ProjectScopeSection.vue';
 
@@ -23,6 +23,7 @@ const emit = defineEmits<{
   removeInclude: [index: number];
   addExclude: [pattern: string];
   removeExclude: [index: number];
+  openSettings: [];
 }>();
 </script>
 
@@ -51,6 +52,16 @@ const emit = defineEmits<{
           :is-loading="isLoadingModels"
           :disabled="isSaving"
         />
+        <UiAlert v-if="!isLoadingModels && embeddingModels.length === 0" variant="warning" class="mt-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              No embedding models are downloaded yet. Open General Settings to download at least one model.
+            </span>
+            <UiButton variant="secondary" size="xs" @click="emit('openSettings')">
+              Open Settings
+            </UiButton>
+          </div>
+        </UiAlert>
       </UiFormField>
 
       <UiFormField

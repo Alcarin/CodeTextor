@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download } from '@lucide/vue';
+import { Download, Trash2 } from '@lucide/vue';
 import { computed } from 'vue';
 import {
   cleanModelDisplayName,
@@ -12,6 +12,7 @@ import { UiBadge, UiButton, UiProgressBar } from '../ui';
 const props = defineProps<{
   model: EmbeddingModelInfo;
   isDownloading: boolean;
+  isDeleting?: boolean;
   anyDownloading: boolean;
   downloadStage: string;
   downloadPercent: number;
@@ -20,6 +21,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   download: [modelId: string];
+  delete: [modelId: string];
 }>();
 
 const cleanDisplayName = computed(() =>
@@ -113,9 +115,23 @@ const qualityVariant = computed(() => {
     </td>
 
     <td class="whitespace-nowrap px-2.5 py-3 text-right align-middle @[760px]:px-3">
-      <UiBadge v-if="model.downloadStatus === 'ready'" variant="success" size="sm">
-        Ready
-      </UiBadge>
+      <div v-if="model.downloadStatus === 'ready'" class="inline-flex items-center justify-end gap-1.5">
+        <UiBadge variant="success" size="sm">
+          Ready
+        </UiBadge>
+        <UiButton
+          variant="ghost"
+          size="xs"
+          :disabled="anyDownloading || isDeleting"
+          :loading="isDeleting"
+          :title="`Delete downloaded files for ${cleanDisplayName}`"
+          :aria-label="`Delete downloaded files for ${cleanDisplayName}`"
+          class="text-text-muted hover:bg-danger-subtle hover:text-danger-text"
+          @click="emit('delete', model.id)"
+        >
+          <Trash2 v-if="!isDeleting" class="h-3.5 w-3.5" aria-hidden="true" />
+        </UiButton>
+      </div>
       <div v-else class="inline-flex items-center justify-end gap-2">
         <UiBadge v-if="model.downloadStatus === 'error'" variant="danger" size="sm">
           Error

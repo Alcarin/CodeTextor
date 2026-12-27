@@ -533,6 +533,11 @@ func (a *App) DownloadEmbeddingModel(modelID string) (*models.EmbeddingModelInfo
 	return a.projectService.DownloadEmbeddingModel(modelID)
 }
 
+// DeleteEmbeddingModelDownload removes local artifacts for a model and resets it to pending.
+func (a *App) DeleteEmbeddingModelDownload(modelID string) (*models.EmbeddingModelInfo, error) {
+	return a.projectService.DeleteEmbeddingModelDownload(modelID)
+}
+
 // Search executes semantic search for a project.
 func (a *App) Search(projectID, query string, k int) (*models.SearchResponse, error) {
 	return a.projectService.Search(projectID, query, k)

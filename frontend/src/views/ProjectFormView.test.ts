@@ -22,11 +22,12 @@ vi.mock('../api/backend', () => ({
 
 describe('ProjectFormView.vue', () => {
   const mockEmbeddingModels = [
-    { id: 'm1', displayName: 'Model 1', backend: 'onnx', dimension: 384, codeQuality: 'Good' },
-    { id: 'm2', displayName: 'llama.cpp - Model 2', backend: 'llamacpp', dimension: 768, codeQuality: 'Excellent' },
+    { id: 'm1', displayName: 'Model 1', backend: 'onnx', dimension: 384, codeQuality: 'Good', downloadStatus: 'ready' },
+    { id: 'm2', displayName: 'llama.cpp - Model 2', backend: 'llamacpp', dimension: 768, codeQuality: 'Excellent', downloadStatus: 'ready' },
   ];
 
   const navigateToMock = vi.fn();
+  const openSettingsMock = vi.fn();
   const projectFormTargetRef = ref<any>(null);
   const projectFormReturnViewRef = ref<any>('projects');
   const setCurrentProjectMock = vi.fn();
@@ -71,7 +72,7 @@ describe('ProjectFormView.vue', () => {
       projectFormReturnView: projectFormReturnViewRef,
       targetFilePath: computed(() => null),
       navigateTo: navigateToMock,
-      openSettings: vi.fn(),
+      openSettings: openSettingsMock,
       openProjectForm: vi.fn(),
       openFileInOutline: vi.fn(),
       openFileInChunks: vi.fn(),
@@ -151,6 +152,41 @@ describe('ProjectFormView.vue', () => {
     expect(bodyText).toContain('Excellent');
 
     wrapper.unmount();
+  });
+
+  it('shows only downloaded (ready) models in the project dropdown', async () => {
+    vi.mocked(backend.listEmbeddingModels).mockResolvedValue([
+      { id: 'ready-1', displayName: 'Ready Model', backend: 'onnx', dimension: 384, downloadStatus: 'ready' },
+      { id: 'pending-1', displayName: 'Pending Model', backend: 'onnx', dimension: 384, downloadStatus: 'pending' },
+    ] as any);
+
+    const wrapper = mount(ProjectFormView, { attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get('#embedding-model').trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+
+    const bodyText = document.body.textContent || '';
+    expect(bodyText).toContain('Ready Model');
+    expect(bodyText).not.toContain('Pending Model');
+    wrapper.unmount();
+  });
+
+  it('prompts the user to open settings when no models are downloaded', async () => {
+    vi.mocked(backend.listEmbeddingModels).mockResolvedValue([
+      { id: 'pending-1', displayName: 'Pending Model', backend: 'onnx', dimension: 384, downloadStatus: 'pending' },
+    ] as any);
+
+    const wrapper = mount(ProjectFormView);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('No embedding models are downloaded yet.');
+    const openSettingsBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('Open Settings'));
+    expect(openSettingsBtn).toBeDefined();
+    await openSettingsBtn!.trigger('click');
+    expect(openSettingsMock).toHaveBeenCalledWith('llamacpp');
   });
 
   it('returns to the previous view when Cancel is clicked', async () => {

@@ -9,7 +9,7 @@ import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
 import { useProjectForm } from '../composables/useProjectForm';
 
-const { projectFormTarget, projectFormReturnView, navigateTo } = useNavigation();
+const { projectFormTarget, projectFormReturnView, navigateTo, openSettings } = useNavigation();
 const { currentProject, setCurrentProject } = useCurrentProject();
 
 const {
@@ -174,6 +174,7 @@ async function handleConfirmModelChange() {
         @remove-include="removeIncludePath"
         @add-exclude="addExcludePattern"
         @remove-exclude="removeExcludePattern"
+        @open-settings="openSettings('llamacpp')"
       />
     </div>
 
