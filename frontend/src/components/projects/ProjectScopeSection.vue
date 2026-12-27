@@ -53,7 +53,7 @@ function handleAddExclude() {
 </script>
 
 <template>
-  <section class="rounded-md border border-border-subtle bg-surface-sidebar/50 p-4 lg:col-span-2">
+  <section class="rounded-md border border-border-subtle bg-surface-sidebar/50 p-4 @[860px]:col-span-2">
     <div class="mb-4 border-b border-border-subtle pb-2.5">
       <div class="flex items-center gap-2">
         <FolderTree class="h-4 w-4 text-accent-hover" aria-hidden="true" />

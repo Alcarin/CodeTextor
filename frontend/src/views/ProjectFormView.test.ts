@@ -127,6 +127,12 @@ describe('ProjectFormView.vue', () => {
     expect(sectionHeaders).toContain('Indexing Configuration');
     expect(sectionHeaders).toContain('Indexing Scope');
 
+    const scopeSection = wrapper
+      .findAll('section')
+      .find((s) => s.text().includes('Indexing Scope'));
+    expect(scopeSection?.classes()).toContain('@[860px]:col-span-2');
+    expect(scopeSection?.classes()).not.toContain('lg:col-span-2');
+
     const trigger = wrapper.get('#embedding-model');
     expect(trigger.text()).toContain('ONNX');
     expect(trigger.text()).toContain('Model 1');
