@@ -4,6 +4,7 @@ import { ref, computed } from 'vue';
 import ProjectSelector from './ProjectSelector.vue';
 import { backend } from '../api/backend';
 import { useCurrentProject } from '../composables/useCurrentProject';
+import { __resetProjectsStoreForTests } from '../composables/useProjects';
 
 vi.mock('../composables/useCurrentProject');
 vi.mock('../api/backend', () => ({
@@ -43,6 +44,7 @@ describe('ProjectSelector.vue', () => {
       refreshCurrentProject: vi.fn(),
     });
     setCurrentProjectMock.mockClear();
+    __resetProjectsStoreForTests();
     vi.mocked(backend.listProjects).mockResolvedValue([]);
   });
 
@@ -90,16 +92,11 @@ describe('ProjectSelector.vue', () => {
     expect(setCurrentProjectMock).toHaveBeenCalledWith(projects[0]);
   });
 
-  it('keeps cached projects visible instead of showing a spinner while refreshing', async () => {
+  it('opens dropdown instantaneously from cached store without refetching', async () => {
     const projects = [
       { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, expectedFiles: 0, processedFiles: 0, config: createMockConfig('/p1'), convertValues: () => {} },
     ];
-    let resolveRefresh!: (val: typeof projects) => void;
-    vi.mocked(backend.listProjects)
-      .mockResolvedValueOnce(projects)
-      .mockImplementationOnce(
-        () => new Promise((resolve) => { resolveRefresh = resolve; })
-      );
+    vi.mocked(backend.listProjects).mockResolvedValueOnce(projects);
 
     const wrapper = mount(ProjectSelector);
     await flushPromises();
@@ -107,8 +104,6 @@ describe('ProjectSelector.vue', () => {
     await wrapper.find('.selector-title').trigger('click');
     expect(wrapper.text()).toContain('Project 1');
     expect(wrapper.text()).not.toContain('Loading projects...');
-
-    resolveRefresh(projects);
-    await flushPromises();
+    expect(backend.listProjects).toHaveBeenCalledTimes(1);
   });
 });

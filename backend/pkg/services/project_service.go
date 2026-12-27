@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"regexp"
 	stdruntime "runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -130,14 +129,18 @@ const defaultFastEmbedModel = "fastembed/bge-small-en-v1.5"
 
 // ProjectService handles project lifecycle and indexing orchestration.
 type ProjectService struct {
-	indexesDir        string
-	configStore       *store.ConfigStore
-	indexerManager    *indexing.Manager
-	vectorStores      map[string]*store.VectorStore
-	mu                sync.Mutex
-	eventEmitter       func(string, interface{})
-	indexesWatcherStop chan struct{}
-	knownProjects      map[string]string
+	indexesDir          string
+	configStore         *store.ConfigStore
+	indexerManager      *indexing.Manager
+	vectorStores        map[string]*store.VectorStore
+	mu                  sync.Mutex
+	registryMu          sync.Mutex
+	registryInitialized bool
+	migratedDBPaths     map[string]bool
+	projectCache        map[string]*models.Project
+	eventEmitter        func(string, interface{})
+	indexesWatcherStop  chan struct{}
+	knownProjects       map[string]string
 	modelDownloader   *embedding.Downloader
 	coordinator       *EmbeddingCoordinator
 	enableONNXRuntime   bool
@@ -195,6 +198,9 @@ func NewProjectService(ctx context.Context, emitters ...func(string, interface{}
 		configStore:       configStore,
 		indexerManager:    indexing.NewManager(eventEmitter),
 		vectorStores:      make(map[string]*store.VectorStore),
+		migratedDBPaths:   make(map[string]bool),
+		projectCache:      make(map[string]*models.Project),
+		knownProjects:     make(map[string]string),
 		eventEmitter:      eventEmitter,
 		modelDownloader:   embedding.NewDownloader(),
 		linkerService:     NewLinkerService(),
@@ -228,25 +234,24 @@ func NewProjectService(ctx context.Context, emitters ...func(string, interface{}
 		log.Printf("Warning: failed to seed embedding model catalog: %v", err)
 	}
 
-	// Auto-start indexing for projects with ContinuousIndexing enabled
+	// Initialize project registry & auto-start continuous indexing first,
+	// then start the indexes directory watcher to avoid startup races.
 	go func() {
 		if err := service.initializeAutoIndexing(); err != nil {
 			log.Printf("Warning: failed to initialize auto-indexing: %v", err)
 		}
+		service.startIndexesWatcher()
 	}()
-
-	service.startIndexesWatcher()
 
 	return service, nil
 }
 
-// initializeAutoIndexing starts indexing for all projects that have ContinuousIndexing enabled.
+// initializeAutoIndexing hydrates the project registry once and starts continuous indexing.
 func (s *ProjectService) initializeAutoIndexing() error {
-	projects, err := s.ListProjects()
-	if err != nil {
-		return fmt.Errorf("failed to list projects: %w", err)
+	if _, _, err := s.reconcileProjectsRegistry(); err != nil {
+		return fmt.Errorf("failed to initialize project registry: %w", err)
 	}
-	s.setKnownProjects(projects)
+	projects := s.getCachedProjects()
 
 	for _, project := range projects {
 		if project.Config.ContinuousIndexing {
@@ -356,13 +361,19 @@ func (s *ProjectService) CreateProject(req CreateProjectRequest) (*models.Projec
 		return nil, err
 	}
 	vs.Close()
-	s.recordKnownProject(project.ID, project.Name)
+	s.markDBPathMigrated(s.projectDBPath(project.ID))
+	s.putCachedProject(project)
+	s.emitProjectsChanged([]string{project.Name}, nil)
 
 	return project, nil
 }
 
-// GetProject loads a project by id.
+// GetProject loads a project by id from the in-memory registry (falling back to disk on cache miss).
 func (s *ProjectService) GetProject(projectID string) (*models.Project, error) {
+	if project, ok := s.getCachedProject(projectID); ok {
+		return project, nil
+	}
+
 	path := s.projectDBPath(projectID)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
@@ -371,75 +382,37 @@ func (s *ProjectService) GetProject(projectID string) (*models.Project, error) {
 		return nil, fmt.Errorf("failed to read project database: %w", err)
 	}
 
-	if err := store.RunVectorMigrations(path); err != nil {
-		return nil, err
-	}
-
-	project, err := store.LoadProjectMetadata(path)
+	project, err := s.loadAndCacheProject(path)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(project.Config.IncludePaths) == 0 {
-		project.Config.IncludePaths = []string{"."}
-	}
-	if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
-		return nil, err
-	}
-
-	return project, nil
+	return s.hydrateProjectLiveState(project), nil
 }
 
-// ListProjects returns all configured projects.
+// ListProjects returns all configured projects from the in-memory registry hydrated with live indexing state.
 func (s *ProjectService) ListProjects() ([]*models.Project, error) {
-	dbPaths, err := store.ListProjectDBPaths(s.indexesDir)
-	if err != nil {
-		return nil, err
+	s.mu.Lock()
+	initialized := s.registryInitialized
+	s.mu.Unlock()
+
+	if !initialized {
+		if _, _, err := s.reconcileProjectsRegistry(); err != nil {
+			return nil, err
+		}
 	}
 
-	projects := make([]*models.Project, 0, len(dbPaths))
-	for _, path := range dbPaths {
-		if err := store.RunVectorMigrations(path); err != nil {
-			log.Printf("Failed to migrate project database %s: %v", path, err)
-			continue
-		}
-
-		project, err := store.LoadProjectMetadata(path)
-		if err != nil {
-			log.Printf("Failed to load metadata from %s: %v", path, err)
-			continue
-		}
-		if len(project.Config.IncludePaths) == 0 {
-			project.Config.IncludePaths = []string{"."}
-		}
-		if err := s.ensureEmbeddingModelSnapshot(&project.Config); err != nil {
-			log.Printf("Failed to attach embedding model to %s: %v", project.ID, err)
-			continue
-		}
-
-		// Hydrate statistics and indexing status without re-running migrations or metadata loads
-		stats, err := s.getProjectStatsForProject(project)
-		if err == nil && stats != nil {
-			project.Stats = stats
-			// Sync overall indexing state
-			project.IsIndexing = stats.IsIndexing
-		} else if err != nil {
-			log.Printf("Failed to load stats for project %s: %v", project.ID, err)
-		}
-
-		projects = append(projects, project)
-	}
-
-	sort.Slice(projects, func(i, j int) bool {
-		return projects[i].CreatedAt > projects[j].CreatedAt
-	})
-
-	return projects, nil
+	return s.getCachedProjects(), nil
 }
 
 func (s *ProjectService) updateProjectMetadata(project *models.Project) error {
 	project.UpdatedAt = time.Now().Unix()
-	return store.SaveProjectMetadata(s.projectDBPath(project.ID), project)
+	if err := store.SaveProjectMetadata(s.projectDBPath(project.ID), project); err != nil {
+		return err
+	}
+	s.putCachedProject(project)
+	s.emitProjectsChanged(nil, nil)
+	return nil
 }
 
 func (s *ProjectService) applyConfig(project *models.Project, config models.ProjectConfig) error {
@@ -554,10 +527,11 @@ func (s *ProjectService) DeleteProject(projectID string) error {
 		return fmt.Errorf("failed to remove project database after retries: %w", removeErr)
 	}
 
-	s.removeKnownProject(projectID)
+	s.removeCachedProject(projectID)
 	if err := s.clearSelectedProjectIfMatches(projectID); err != nil {
 		log.Printf("Failed to clear selected project: %v", err)
 	}
+	s.emitProjectsChanged(nil, []string{projectID})
 
 	return nil
 }
@@ -745,6 +719,10 @@ func (s *ProjectService) getOrCreateVectorStore(canonicalID string) (*store.Vect
 		return nil, err
 	}
 
+	if s.migratedDBPaths == nil {
+		s.migratedDBPaths = make(map[string]bool)
+	}
+	s.migratedDBPaths[s.projectDBPath(canonicalID)] = true
 	s.vectorStores[canonicalID] = vs
 	return vs, nil
 }

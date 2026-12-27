@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { backend } from '../api/backend';
+import { useProjects } from './useProjects';
 import { onBackendEvent } from '../api/events';
 import { EMBEDDING_DOWNLOAD_PROGRESS_EVENT } from '../constants/events';
 import { cleanModelDisplayName } from '../lib/embeddingEngine';
@@ -124,7 +125,8 @@ export function useEmbeddingModels() {
     errorMessage.value = '';
 
     try {
-      const projects = await backend.listProjects();
+      const { projects: cachedProjects, loaded, loadProjects } = useProjects();
+      const projects = loaded.value ? cachedProjects.value : await loadProjects({ silent: true });
       const targetId = modelId.trim().toLowerCase();
       const usedBy = projects
         .filter((p) => (p.config?.embeddingModel || '').trim().toLowerCase() === targetId)

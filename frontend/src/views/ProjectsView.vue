@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { FolderPlus, Plus } from '@lucide/vue';
 import { useStorage } from '@vueuse/core';
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { toast } from 'vue-sonner';
-import { onBackendEvent } from '../api/events';
 import { backend } from '../api/backend';
 import DeleteConfirmModal from '../components/DeleteConfirmModal.vue';
 import ProjectCard from '../components/ProjectCard.vue';
@@ -12,28 +11,28 @@ import ProjectTable from '../components/ProjectTable.vue';
 import { UiButton, UiEmptyState, UiSpinner } from '../components/ui';
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
+import { useProjects } from '../composables/useProjects';
 import type { Project } from '../types';
 
 const { currentProject, setCurrentProject, clearCurrentProject } = useCurrentProject();
 const { navigateTo, openProjectForm } = useNavigation();
+const {
+  projects,
+  loading: isLoading,
+  loaded,
+  loadProjects: fetchProjects,
+  removeProjectLocal,
+} = useProjects();
 
-const projects = ref<Project[]>([]);
-const isLoading = ref(false);
 const showDeleteConfirm = ref(false);
 const projectToDelete = ref<Project | null>(null);
 const viewMode = useStorage<'grid' | 'table'>('codetextor_projects_view_mode', 'grid');
-let unsubscribeStatus: (() => void) | null = null;
-let unsubscribeProjectsChanged: (() => void) | null = null;
 
-const loadProjects = async () => {
-  isLoading.value = true;
+const loadProjects = async (options?: { silent?: boolean; force?: boolean }) => {
   try {
-    projects.value = await backend.listProjects();
+    await fetchProjects(options);
   } catch (error: any) {
-    console.error('Failed to load projects:', error);
     toast.error(error?.message || 'Failed to load projects');
-  } finally {
-    isLoading.value = false;
   }
 };
 
@@ -60,7 +59,7 @@ const deleteProject = async () => {
   const target = projectToDelete.value;
   try {
     await backend.deleteProject(target.id);
-    projects.value = projects.value.filter((p) => p.id !== target.id);
+    removeProjectLocal(target.id);
     if (currentProject.value?.id === target.id) {
       clearCurrentProject();
     }
@@ -84,52 +83,7 @@ const goToIndexing = async (project: Project) => {
 };
 
 onMounted(() => {
-  loadProjects();
-  unsubscribeStatus = onBackendEvent('project:status', (payload: any) => {
-    if (!payload?.projectId) return;
-    const p = projects.value.find((prj) => prj.id === payload.projectId);
-    if (!p) return;
-
-    const wasIndexing = p.isIndexing;
-    const isLinking = payload.status === 'linking';
-    p.isIndexing = payload.status === 'indexing' || isLinking;
-    if (!p.stats) {
-      p.stats = {
-        totalFiles: payload.totalFiles ?? 0,
-        totalChunks: 0,
-        totalSymbols: 0,
-        databaseSize: 0,
-        indexingProgress: 0,
-        lastIndexedAtUnix: 0,
-        embeddingModels: [],
-      } as any;
-    }
-    if (p.stats) {
-      if (typeof payload.totalFiles === 'number' && payload.totalFiles >= 0 && !isLinking) {
-        p.stats.totalFiles = payload.totalFiles;
-      }
-      if (isLinking) {
-        const linkingTotal = payload.linkingTotal ?? 0;
-        p.stats.indexingProgress =
-          linkingTotal > 0 ? (payload.linkingProcessed ?? 0) / linkingTotal : 0;
-      } else {
-        const totalFiles = payload.totalFiles ?? p.stats.totalFiles ?? 0;
-        p.stats.indexingProgress =
-          totalFiles > 0 ? (payload.processedFiles ?? 0) / totalFiles : 0;
-      }
-      if (payload.status === 'completed' || (wasIndexing && !p.isIndexing && payload.status === 'idle')) {
-        p.stats.lastIndexedAtUnix = Math.floor(Date.now() / 1000);
-      }
-    }
-  });
-  unsubscribeProjectsChanged = onBackendEvent('projects:changed', () => {
-    loadProjects();
-  });
-});
-
-onUnmounted(() => {
-  unsubscribeStatus?.();
-  unsubscribeProjectsChanged?.();
+  void loadProjects({ silent: loaded.value, force: true });
 });
 </script>
 

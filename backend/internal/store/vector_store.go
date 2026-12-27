@@ -1690,12 +1690,6 @@ func (s *VectorStore) GetStats() (*models.ProjectStats, error) {
 		return nil, fmt.Errorf("failed to iterate embedding model usage: %w", err)
 	}
 
-	// Add summary
-	summary, err := s.GetProjectSummary()
-	if err == nil {
-		stats.Summary = summary
-	}
-
 	return stats, nil
 }
 

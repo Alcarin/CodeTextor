@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { Check, ChevronDown, Folder, FolderKanban } from '@lucide/vue';
 import { onClickOutside, onKeyStroke } from '@vueuse/core';
-import { onMounted, onUnmounted, ref } from 'vue';
-import { toast } from 'vue-sonner';
-import { backend } from '../api/backend';
-import { onBackendEvent } from '../api/events';
+import { onMounted, ref } from 'vue';
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
+import { useProjects } from '../composables/useProjects';
 import type { Project } from '../types';
 import { UiModal, UiSpinner } from './ui';
 
@@ -21,11 +19,10 @@ const props = withDefaults(
 
 const { currentProject, setCurrentProject } = useCurrentProject();
 const { navigateTo } = useNavigation();
+const { projects, loading, loaded, loadProjects } = useProjects();
 
 const containerRef = ref<HTMLElement | null>(null);
-const projects = ref<Project[]>([]);
 const showDropdown = ref(false);
-const loading = ref(false);
 
 onClickOutside(containerRef, () => {
   if (props.mode === 'dropdown') {
@@ -38,18 +35,6 @@ onKeyStroke('Escape', () => {
     showDropdown.value = false;
   }
 });
-
-const loadProjects = async () => {
-  if (loading.value) return;
-  loading.value = true;
-  try {
-    projects.value = await backend.listProjects();
-  } catch (error) {
-    console.error('Failed to load projects:', error);
-  } finally {
-    loading.value = false;
-  }
-};
 
 const handleSelectProject = async (project: Project) => {
   try {
@@ -67,32 +52,15 @@ const handleViewAll = () => {
 
 const toggleDropdown = () => {
   showDropdown.value = !showDropdown.value;
-  if (showDropdown.value) {
-    loadProjects();
+  if (showDropdown.value && !loaded.value) {
+    void loadProjects({ silent: false }).catch(() => {});
   }
 };
 
-let unsubscribeProjectsChanged: (() => void) | null = null;
-
 onMounted(() => {
-  loadProjects();
-  unsubscribeProjectsChanged = onBackendEvent('projects:changed', (payload: any) => {
-    loadProjects();
-    if (Array.isArray(payload?.added)) {
-      for (const name of payload.added) {
-        toast.info(`Project detected on disk: ${name}`);
-      }
-    }
-    if (Array.isArray(payload?.removed)) {
-      for (const name of payload.removed) {
-        toast.info(`Project removed from disk: ${name}`);
-      }
-    }
-  });
-});
-
-onUnmounted(() => {
-  unsubscribeProjectsChanged?.();
+  if (!loaded.value) {
+    void loadProjects({ silent: true }).catch(() => {});
+  }
 });
 </script>
 

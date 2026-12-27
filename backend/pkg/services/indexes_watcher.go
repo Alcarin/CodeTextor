@@ -7,7 +7,6 @@
 package services
 
 import (
-	"CodeTextor/backend/pkg/models"
 	"log"
 	"path/filepath"
 	"strings"
@@ -31,10 +30,7 @@ func (s *ProjectService) startIndexesWatcher() {
 
 	stopCh, err := watchIndexesDir(s.indexesDir, indexesWatchDebounce, func() {
 		added, removed := s.reconcileProjectWatchers()
-		s.eventEmitter("projects:changed", map[string]interface{}{
-			"added":   added,
-			"removed": removed,
-		})
+		s.emitProjectsChanged(added, removed)
 	})
 	if err != nil {
 		log.Printf("Warning: failed to start indexes watcher on %s: %v", s.indexesDir, err)
@@ -43,31 +39,6 @@ func (s *ProjectService) startIndexesWatcher() {
 
 	s.mu.Lock()
 	s.indexesWatcherStop = stopCh
-	s.mu.Unlock()
-}
-
-func (s *ProjectService) setKnownProjects(projects []*models.Project) {
-	known := make(map[string]string, len(projects))
-	for _, p := range projects {
-		known[p.ID] = p.Name
-	}
-	s.mu.Lock()
-	s.knownProjects = known
-	s.mu.Unlock()
-}
-
-func (s *ProjectService) recordKnownProject(id, name string) {
-	s.mu.Lock()
-	if s.knownProjects == nil {
-		s.knownProjects = make(map[string]string)
-	}
-	s.knownProjects[id] = name
-	s.mu.Unlock()
-}
-
-func (s *ProjectService) removeKnownProject(id string) {
-	s.mu.Lock()
-	delete(s.knownProjects, id)
 	s.mu.Unlock()
 }
 
@@ -92,46 +63,19 @@ func diffKnownProjects(prev, curr map[string]string) (added, removed []string) {
 // matching active continuous indexers and no stale open VectorStore handles.
 // It returns project names added or removed externally since the last snapshot.
 func (s *ProjectService) reconcileProjectWatchers() (added, removed []string) {
-	projects, err := s.ListProjects()
+	added, removed, err := s.reconcileProjectsRegistry()
 	if err != nil {
 		log.Printf("Warning: failed to reconcile project watchers: %v", err)
 		return nil, nil
 	}
 
-	present := make(map[string]string, len(projects))
-	for _, project := range projects {
-		present[project.ID] = project.Name
+	for _, project := range s.getCachedProjects() {
 		if project.Config.ContinuousIndexing && !s.indexerManager.HasActiveIndexer(project.ID) {
 			log.Printf("Auto-starting indexing for discovered project %s (%s)", project.Name, project.ID)
 			if err := s.StartIndexing(project.ID); err != nil {
 				log.Printf("Failed to auto-start indexing for project %s: %v", project.ID, err)
 			}
 		}
-	}
-
-	// Stop indexers and release cached stores for databases removed externally.
-	s.mu.Lock()
-	added, removed = diffKnownProjects(s.knownProjects, present)
-	s.knownProjects = present
-	var removedIDs []string
-	for id := range s.vectorStores {
-		if _, ok := present[id]; !ok {
-			removedIDs = append(removedIDs, id)
-		}
-	}
-	s.mu.Unlock()
-
-	for _, id := range removedIDs {
-		log.Printf("Stopping watcher and closing removed project store %s", id)
-		s.indexerManager.StopIndexer(id)
-		s.mu.Lock()
-		if vs, ok := s.vectorStores[id]; ok {
-			if err := vs.Close(); err != nil {
-				log.Printf("Error closing removed vector store %s: %v", id, err)
-			}
-			delete(s.vectorStores, id)
-		}
-		s.mu.Unlock()
 	}
 
 	return added, removed

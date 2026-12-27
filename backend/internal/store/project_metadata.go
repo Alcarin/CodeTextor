@@ -96,6 +96,24 @@ func LoadProjectMetadata(dbPath string) (*models.Project, error) {
 	return project, nil
 }
 
+// LoadProjectLastIndexedAt reads MAX(updated_at) from outline_metadata for the project DB.
+func LoadProjectLastIndexedAt(dbPath string) (int64, error) {
+	db, err := openProjectDB(dbPath)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+
+	var lastIndexedUnix sql.NullInt64
+	if err := db.QueryRow("SELECT MAX(updated_at) FROM outline_metadata").Scan(&lastIndexedUnix); err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("failed to read last indexed time: %w", err)
+	}
+	if lastIndexedUnix.Valid && lastIndexedUnix.Int64 > 0 {
+		return lastIndexedUnix.Int64, nil
+	}
+	return 0, nil
+}
+
 // SaveProjectMetadata writes or updates the project metadata row in the database.
 func SaveProjectMetadata(dbPath string, project *models.Project) error {
 	db, err := openProjectDB(dbPath)

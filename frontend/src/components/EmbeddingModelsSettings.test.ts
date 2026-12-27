@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import EmbeddingModelsSettings from './EmbeddingModelsSettings.vue';
+import { __resetProjectsStoreForTests } from '../composables/useProjects';
 import type { EmbeddingModelInfo } from '../types';
 
 const backendMock = vi.hoisted(() => ({
@@ -45,6 +46,7 @@ const sampleModels: EmbeddingModelInfo[] = [
 describe('EmbeddingModelsSettings.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    __resetProjectsStoreForTests();
     backendMock.listEmbeddingModels.mockResolvedValue(sampleModels);
     backendMock.saveEmbeddingModel.mockResolvedValue({
       id: 'custom/model',
