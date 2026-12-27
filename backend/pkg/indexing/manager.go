@@ -40,6 +40,10 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		// This prevents frontend "refresh" calls from killing a running indexer.
 		// Only stop if we specifically want to re-index (which is handled by StopIndexer calls before StartIndexer in ReindexProject).
 		status := existingIndexer.GetProgress().Status
+		if status == models.IndexingStatusPaused {
+			existingIndexer.Resume()
+			return nil
+		}
 		if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusIdle {
 			return nil
 		}
@@ -163,6 +167,28 @@ func (m *Manager) IsProjectIndexing(projectID string) bool {
 	return exists
 }
 
+// PauseIndexer pauses the active indexing job for a given project.
+func (m *Manager) PauseIndexer(projectID string) bool {
+	m.mu.Lock()
+	indexer, exists := m.projectIndexers[projectID]
+	m.mu.Unlock()
+	if !exists {
+		return false
+	}
+	return indexer.Pause()
+}
+
+// ResumeIndexer resumes a paused indexing job for a given project.
+func (m *Manager) ResumeIndexer(projectID string) bool {
+	m.mu.Lock()
+	indexer, exists := m.projectIndexers[projectID]
+	m.mu.Unlock()
+	if !exists {
+		return false
+	}
+	return indexer.Resume()
+}
+
 // HasActiveIndexer returns true if the project has a running indexer or active file watcher.
 func (m *Manager) HasActiveIndexer(projectID string) bool {
 	m.mu.Lock()
@@ -172,5 +198,5 @@ func (m *Manager) HasActiveIndexer(projectID string) bool {
 		return false
 	}
 	status := indexer.GetProgress().Status
-	return status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusIdle
+	return status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusPaused || status == models.IndexingStatusIdle
 }

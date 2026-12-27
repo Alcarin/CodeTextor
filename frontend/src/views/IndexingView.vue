@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderOpen, RefreshCw, Settings2 } from '@lucide/vue';
+import { FolderOpen, Settings2 } from '@lucide/vue';
 import { ref } from 'vue';
 import IndexedFilesTable from '../components/indexing/IndexedFilesTable.vue';
 import IndexingProgressCard from '../components/indexing/IndexingProgressCard.vue';
@@ -16,7 +16,6 @@ const { navigateTo, openProjectForm, openFileInOutline, openFileInChunks } = use
 const {
   currentProject,
   progress,
-  indexingEnabled,
   statsError,
   isLoadingFiles,
   searchText,
@@ -25,7 +24,10 @@ const {
   sortKey,
   sortOrder,
   isIndexing,
+  isPaused,
   isReindexing,
+  isActionPending,
+  continuousIndexingEnabled,
   progressPercentage,
   hasCurrentProject,
   includePathsCount,
@@ -33,7 +35,10 @@ const {
   availableLanguages,
   displayedFiles,
   toggleSort,
-  toggleContinuousIndexing,
+  startIndexing,
+  pauseIndexing,
+  resumeIndexing,
+  stopIndexing,
   reindexProject,
 } = useIndexingView();
 
@@ -53,9 +58,16 @@ const handleConfirmReindex = async () => {
         :progress="progress"
         :progress-percentage="progressPercentage"
         :is-indexing="isIndexing"
-        :indexing-enabled="indexingEnabled"
+        :is-paused="isPaused"
+        :is-reindexing="isReindexing"
+        :is-action-pending="isActionPending"
+        :continuous-indexing-enabled="continuousIndexingEnabled"
         :stats-error="statsError"
-        @toggle="toggleContinuousIndexing"
+        @start="startIndexing"
+        @pause="pauseIndexing"
+        @resume="resumeIndexing"
+        @stop="stopIndexing"
+        @reindex="isReindexConfirmOpen = true"
       />
 
       <UiCard>
@@ -110,16 +122,6 @@ const handleConfirmReindex = async () => {
             <UiButton variant="secondary" size="sm" @click="openProjectForm(currentProject, 'indexing')">
               <Settings2 class="h-3.5 w-3.5" aria-hidden="true" />
               <span>Edit Configuration</span>
-            </UiButton>
-            <UiButton
-              variant="secondary"
-              size="sm"
-              :disabled="isIndexing || isReindexing"
-              :loading="isReindexing"
-              @click="isReindexConfirmOpen = true"
-            >
-              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reindex</span>
             </UiButton>
           </div>
         </div>

@@ -29,7 +29,7 @@ export type MCPServerConfigDTO = Omit<models.MCPServerConfig, 'protocol'> & {
 }
 
 export type IndexingProgressDTO = Omit<models.IndexingProgress, 'status'> & {
-  status: models.IndexingStatus | 'idle' | 'indexing' | 'linking' | 'completed' | 'error'
+  status: models.IndexingStatus | 'idle' | 'indexing' | 'linking' | 'paused' | 'completed' | 'error'
   linkingTotal?: number
   linkingProcessed?: number
 }
@@ -339,6 +339,22 @@ export const backend = {
    */
   async startIndexing(projectId: string): Promise<void> {
     return App.StartIndexing(projectId)
+  },
+
+  /**
+   * Pauses the active indexing run for a project.
+   * @param projectId - Project identifier
+   */
+  async pauseIndexing(projectId: string): Promise<void> {
+    return App.PauseIndexing(projectId)
+  },
+
+  /**
+   * Resumes a paused indexing run for a project.
+   * @param projectId - Project identifier
+   */
+  async resumeIndexing(projectId: string): Promise<void> {
+    return App.ResumeIndexing(projectId)
   },
 
   /**

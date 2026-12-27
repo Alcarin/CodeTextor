@@ -85,6 +85,8 @@ type ProjectServiceAPI interface {
 	GetOutlineTimestamps(projectID string) (map[string]int64, error)
 	ReadFileContent(projectID, relativePath string) (string, error)
 	StartIndexing(projectID string) error
+	PauseIndexing(projectID string) error
+	ResumeIndexing(projectID string) error
 	ResetProjectIndex(projectID string) error
 	ReindexProject(projectID string) error
 	StopIndexing(projectID string) error
@@ -479,18 +481,41 @@ func (s *ProjectService) UpdateProject(req UpdateProjectRequest) (*models.Projec
 }
 
 // UpdateProjectConfig updates only the stored configuration.
+// If ContinuousIndexing changes, the runtime watcher state is synchronized accordingly
+// (skipping auto-start when the embedding model selection does not match stored vectors,
+// since the caller handles reindexing separately).
 func (s *ProjectService) UpdateProjectConfig(projectID string, config models.ProjectConfig) (*models.Project, error) {
 	project, err := s.GetProject(projectID)
 	if err != nil {
 		return nil, err
 	}
 
+	wasContinuous := project.Config.ContinuousIndexing
 	if err := s.applyConfig(project, config); err != nil {
 		return nil, err
 	}
 
+	if project.Config.ContinuousIndexing != wasContinuous {
+		project.IsIndexing = project.Config.ContinuousIndexing
+	}
+
 	if err := s.updateProjectMetadata(project); err != nil {
 		return nil, err
+	}
+
+	if project.Config.ContinuousIndexing != wasContinuous {
+		if project.Config.ContinuousIndexing {
+			vectorStore, err := s.GetVectorStore(project.ID)
+			if err == nil {
+				if match, err := s.embeddingUsageMatchesSelection(project, vectorStore); err == nil && match {
+					if err := s.StartIndexing(project.ID); err != nil {
+						log.Printf("Warning: failed to start continuous indexing for %s after config update: %v", project.ID, err)
+					}
+				}
+			}
+		} else {
+			s.indexerManager.StopIndexer(project.ID)
+		}
 	}
 
 	return project, nil
@@ -979,19 +1004,43 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 	return nil
 }
 
+// PauseIndexing pauses the active indexing run for a project.
+func (s *ProjectService) PauseIndexing(projectID string) error {
+	s.indexerManager.PauseIndexer(projectID)
+	return nil
+}
+
+// ResumeIndexing resumes a paused indexing run for a project.
+func (s *ProjectService) ResumeIndexing(projectID string) error {
+	s.indexerManager.ResumeIndexer(projectID)
+	return nil
+}
+
 // StopIndexing halts the project indexer.
 func (s *ProjectService) StopIndexing(projectID string) error {
 	s.indexerManager.StopIndexer(projectID)
 	return nil
 }
 
-// GetIndexingProgress returns the progress for an ongoing run.
+// GetIndexingProgress returns the progress for an ongoing run, falling back to
+// the persisted file counts when no indexer is currently active in memory.
 func (s *ProjectService) GetIndexingProgress(projectID string) (models.IndexingProgress, error) {
 	progress, found := s.indexerManager.GetIndexingProgress(projectID)
-	if !found {
-		return models.IndexingProgress{Status: models.IndexingStatusIdle}, nil
+	if found {
+		return progress, nil
 	}
-	return progress, nil
+	if project, err := s.GetProject(projectID); err == nil && project != nil && project.ExpectedFiles > 0 {
+		status := models.IndexingStatusIdle
+		if project.ProcessedFiles >= project.ExpectedFiles {
+			status = models.IndexingStatusCompleted
+		}
+		return models.IndexingProgress{
+			TotalFiles:     project.ExpectedFiles,
+			ProcessedFiles: project.ProcessedFiles,
+			Status:         status,
+		}, nil
+	}
+	return models.IndexingProgress{Status: models.IndexingStatusIdle}, nil
 }
 
 func (s *ProjectService) ensureDefaultEmbeddingModels() error {

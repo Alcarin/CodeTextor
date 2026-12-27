@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Settings2 } from '@lucide/vue';
 import type { EmbeddingModelInfo } from '../../types';
-import { UiAlert, UiButton, UiFormField, UiSwitch } from '../ui';
+import { UiAlert, UiBadge, UiButton, UiFormField, UiSwitch } from '../ui';
 import EmbeddingModelSelect from './EmbeddingModelSelect.vue';
 import ProjectScopeSection from './ProjectScopeSection.vue';
 
@@ -66,17 +66,37 @@ const emit = defineEmits<{
 
       <UiFormField
         label="Continuous Indexing"
-        :hint="
-          continuousIndexing
-            ? 'Enabled — files indexed automatically'
-            : 'Disabled — manual indexing only'
-        "
+        for-id="continuous-indexing"
       >
-        <div class="flex h-9 items-center">
+        <div
+          class="flex items-start justify-between gap-3 rounded-sm border border-border-subtle bg-surface-input px-3 py-2.5"
+        >
+          <div class="space-y-1">
+            <div class="flex items-center gap-2">
+              <label
+                for="continuous-indexing"
+                class="cursor-pointer text-xs font-medium text-text-primary"
+              >
+                Watch files automatically
+              </label>
+              <UiBadge :variant="continuousIndexing ? 'success' : 'neutral'" size="sm">
+                {{ continuousIndexing ? 'On' : 'Off' }}
+              </UiBadge>
+            </div>
+            <p class="text-[11px] leading-relaxed text-text-muted">
+              {{
+                continuousIndexing
+                  ? 'Watches included folders in the background and re-indexes changed files automatically (also on app startup). Save changes to persist.'
+                  : 'Background file watching is disabled. Run indexing or reindexing manually from the Indexing view. Save changes to persist.'
+              }}
+            </p>
+          </div>
           <UiSwitch
+            id="continuous-indexing"
             v-model="continuousIndexing"
             :disabled="isSaving"
             aria-label="Continuous Indexing"
+            class="mt-0.5 shrink-0"
           />
         </div>
       </UiFormField>

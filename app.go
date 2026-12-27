@@ -171,6 +171,16 @@ func (a *App) StartIndexing(projectID string) error {
 	return a.projectService.StartIndexing(projectID)
 }
 
+// PauseIndexing pauses the active indexing process for a given project.
+func (a *App) PauseIndexing(projectID string) error {
+	return a.projectService.PauseIndexing(projectID)
+}
+
+// ResumeIndexing resumes a paused indexing process for a given project.
+func (a *App) ResumeIndexing(projectID string) error {
+	return a.projectService.ResumeIndexing(projectID)
+}
+
 // ResetProjectIndex removes indexed data for a project without restarting indexing.
 func (a *App) ResetProjectIndex(projectID string) error {
 	return a.projectService.ResetProjectIndex(projectID)

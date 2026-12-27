@@ -65,6 +65,11 @@ type Indexer struct {
 	dbWriteMu      sync.Mutex // Serializes writes to the single-writer SQLite DB
 	progressMu     sync.RWMutex // Protects access to non-atomic progress fields
 	lastStatusEmit atomic.Int64 // UnixNano of last throttled UI status event during bulk scan
+
+	pauseMu        sync.Mutex
+	paused         bool
+	pauseResume    chan struct{}
+	prePauseStatus models.IndexingStatus
 }
 
 // embeddingTask holds pre-processed file data ready for GPU embedding.
@@ -319,6 +324,9 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	go func() {
 		defer close(fileChan)
 		for _, file := range filePreviews {
+			if !i.waitIfPaused() {
+				return
+			}
 			select {
 			case fileChan <- file:
 			case <-i.ctx.Done():
@@ -334,6 +342,9 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	go func() {
 		defer dbWriterWg.Done()
 		for task := range dbWriteChan {
+			if !i.waitIfPaused() {
+				return
+			}
 			i.persistTask(task)
 
 			// Periodically persist progress counters to DB (every 10 files)
@@ -408,6 +419,13 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 				}
 
 			dispatchWave:
+				// User-initiated pause check
+				if !i.waitIfPaused() {
+					for _, t := range wave {
+						dropTask(t)
+					}
+					continue
+				}
 				// Cooperative pause check (e.g. high-priority Search needs a model swap on a 1-slot GPU)
 				if i.WorkloadHooks != nil && i.WorkloadHooks.WaitIfPaused != nil {
 					if err := i.WorkloadHooks.WaitIfPaused(i.ctx, i.embeddingModelID); err != nil {
@@ -524,6 +542,10 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	waveWg.Wait()
 	close(dbWriteChan)
 	dbWriterWg.Wait()
+
+	if i.ctx.Err() != nil {
+		return
+	}
 
 	i.isInitialScan = false
 	endBulk()
@@ -689,6 +711,13 @@ func (i *Indexer) getProgressError() string {
 func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 	i.setProgressCurrentFile(file.RelativePath)
 
+	// Fast path: skip disk read and SHA-256 hashing when the file's modification
+	// timestamp matches the last indexed snapshot.
+	existingFile, err := i.vectorStore.GetFile(file.RelativePath)
+	if err == nil && existingFile != nil && existingFile.LastModified == file.LastModified {
+		return nil // Don't increment here, let Run handle it
+	}
+
 	sourceRaw, err := os.ReadFile(file.AbsolutePath)
 	if err != nil {
 		log.Printf("[%s] Error reading %s: %v", i.project.Name, file.AbsolutePath, err)
@@ -698,11 +727,8 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 	source := sourceRaw
 
 	fileHash := utils.ComputeHash(source)
-	existingFile, err := i.vectorStore.GetFile(file.RelativePath)
-	if err == nil && existingFile != nil {
-		if existingFile.Hash == fileHash && existingFile.LastModified == file.LastModified {
-			return nil // Don't increment here, let Run handle it
-		}
+	if existingFile != nil && existingFile.Hash == fileHash {
+		return nil // Content unchanged (e.g. mtime touched by git checkout)
 	}
 
 	var dbChunks []*models.Chunk
@@ -881,15 +907,89 @@ func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
 	}
 }
 
+func (i *Indexer) waitIfPaused() bool {
+	for {
+		i.pauseMu.Lock()
+		if !i.paused {
+			i.pauseMu.Unlock()
+			return i.ctx.Err() == nil
+		}
+		ch := i.pauseResume
+		i.pauseMu.Unlock()
+
+		select {
+		case <-ch:
+		case <-i.ctx.Done():
+			return false
+		}
+	}
+}
+
+// Pause suspends the active indexing pipeline until Resume or Stop is called.
+func (i *Indexer) Pause() bool {
+	status := i.GetProgress().Status
+	if status != models.IndexingStatusIndexing && status != models.IndexingStatusLinking {
+		return false
+	}
+	i.pauseMu.Lock()
+	if i.paused {
+		i.pauseMu.Unlock()
+		return true
+	}
+	i.paused = true
+	i.prePauseStatus = status
+	i.pauseResume = make(chan struct{})
+	i.pauseMu.Unlock()
+
+	i.setProgressStatus(models.IndexingStatusPaused)
+	return true
+}
+
+// Resume continues a paused indexing pipeline.
+func (i *Indexer) Resume() bool {
+	i.pauseMu.Lock()
+	if !i.paused {
+		i.pauseMu.Unlock()
+		return false
+	}
+	restoreStatus := i.prePauseStatus
+	if restoreStatus == "" || restoreStatus == models.IndexingStatusPaused {
+		restoreStatus = models.IndexingStatusIndexing
+	}
+	i.paused = false
+	ch := i.pauseResume
+	i.pauseResume = nil
+	i.pauseMu.Unlock()
+
+	if ch != nil {
+		close(ch)
+	}
+	i.setProgressStatus(restoreStatus)
+	return true
+}
+
 func (i *Indexer) Stop() {
+	// Cancel context first so waitIfPaused() always observes ctx.Err() != nil
+	// when unblocked below.
+	i.cancel()
+
+	i.pauseMu.Lock()
+	if i.paused {
+		i.paused = false
+		if i.pauseResume != nil {
+			close(i.pauseResume)
+			i.pauseResume = nil
+		}
+	}
+	i.pauseMu.Unlock()
+
 	i.debounceMu.Lock()
 	for _, timer := range i.debounceTimers { timer.Stop() }
 	i.debounceTimers = make(map[string]*time.Timer)
 	i.debounceMu.Unlock()
 	if i.watcher != nil { i.watcher.Close() }
-	i.cancel()
 	status := i.GetProgress().Status
-	if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking {
+	if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusPaused {
 		i.setProgressStatus(models.IndexingStatusIdle)
 	}
 }

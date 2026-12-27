@@ -175,3 +175,34 @@ func TestDeleteEmbeddingModelDownload_BlockedWhenUsedByProject(t *testing.T) {
 		t.Fatalf("expected error to mention blocking project name, got: %v", err)
 	}
 }
+
+func TestGetIndexingProgressFallbackToPersistedCounts(t *testing.T) {
+	service, cleanup := setupTestService(t)
+	defer cleanup()
+
+	project := createProject(t, service, "Partial Project")
+	vs, err := service.GetVectorStore(project.ID)
+	if err != nil {
+		t.Fatalf("failed to open vector store: %v", err)
+	}
+	if err := vs.UpdateProjectProgress(project.ID, 100, 52); err != nil {
+		t.Fatalf("failed to persist project progress: %v", err)
+	}
+	service.mu.Lock()
+	if cached, ok := service.projectCache[project.ID]; ok {
+		cached.ExpectedFiles = 100
+		cached.ProcessedFiles = 52
+	}
+	service.mu.Unlock()
+
+	progress, err := service.GetIndexingProgress(project.ID)
+	if err != nil {
+		t.Fatalf("GetIndexingProgress failed: %v", err)
+	}
+	if progress.TotalFiles != 100 || progress.ProcessedFiles != 52 {
+		t.Fatalf("expected 52/100 persisted progress, got %d/%d", progress.ProcessedFiles, progress.TotalFiles)
+	}
+	if progress.Status != models.IndexingStatusIdle {
+		t.Fatalf("expected status idle for partial persisted index, got %s", progress.Status)
+	}
+}

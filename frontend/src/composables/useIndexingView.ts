@@ -17,7 +17,6 @@ export function useIndexingView() {
     currentFile: '',
     status: 'idle',
   });
-  const indexingEnabled = ref(false);
   const projectStats = ref<ProjectStats | null>(null);
   const statsError = ref('');
   const isLoadingStats = ref(false);
@@ -30,11 +29,16 @@ export function useIndexingView() {
   const sortOrder = ref<1 | -1>(1);
   const isInitializing = ref(false);
   const isReindexing = ref(false);
+  const isActionPending = ref(false);
   let progressEventOff: (() => void) | null = null;
 
   const isLinking = computed(() => progress.value.status === 'linking');
+  const isPaused = computed(() => progress.value.status === 'paused');
   const isIndexing = computed(
     () => progress.value.status === 'indexing' || progress.value.status === 'linking'
+  );
+  const continuousIndexingEnabled = computed(
+    () => currentProject.value?.config.continuousIndexing ?? false
   );
   const progressPercentage = computed(() => {
     if (isLinking.value) {
@@ -119,42 +123,72 @@ export function useIndexingView() {
     }
   };
 
-  const triggerIndexingRun = async (): Promise<boolean> => {
-    if (!currentProject.value) return false;
+  const startIndexing = async () => {
+    if (!currentProject.value || isActionPending.value) return;
+    const projectId = currentProject.value.id;
+    const previousStatus = progress.value.status;
+    isActionPending.value = true;
+    progress.value = { ...progress.value, status: 'indexing', error: '' };
     try {
-      await backend.startIndexing(currentProject.value.id);
-      await loadProjectStats();
-      return true;
+      await backend.startIndexing(projectId);
+      void loadProjectStats();
     } catch (error: any) {
+      progress.value = { ...progress.value, status: previousStatus };
       console.error('Failed to start indexing:', error);
       toast.error(`Failed to start indexing: ${error?.message || String(error)}`);
-      return false;
+    } finally {
+      isActionPending.value = false;
     }
   };
 
-  const toggleContinuousIndexing = async (enable: boolean) => {
-    if (!currentProject.value) return;
-    if (enable) {
-      try {
-        await backend.setProjectIndexing(currentProject.value.id, true);
-        await refreshCurrentProject();
-        await loadProjectStats();
-        indexingEnabled.value = true;
-      } catch (error: any) {
-        toast.error(error?.message || 'Failed to enable indexing');
-        indexingEnabled.value = false;
-      }
-    } else {
-      try {
-        await backend.setProjectIndexing(currentProject.value.id, false);
-        await refreshCurrentProject();
-        await loadProjectStats();
-        await backend.stopIndexing(currentProject.value.id);
-        indexingEnabled.value = false;
-        progress.value = { ...progress.value, status: 'idle', currentFile: '', error: '' };
-      } catch (error: any) {
-        toast.error(error?.message || 'Failed to disable indexing');
-      }
+  const pauseIndexing = async () => {
+    if (!currentProject.value || isActionPending.value || !isIndexing.value) return;
+    const projectId = currentProject.value.id;
+    const previousStatus = progress.value.status;
+    isActionPending.value = true;
+    progress.value = { ...progress.value, status: 'paused' };
+    try {
+      await backend.pauseIndexing(projectId);
+    } catch (error: any) {
+      progress.value = { ...progress.value, status: previousStatus };
+      toast.error(`Failed to pause indexing: ${error?.message || String(error)}`);
+    } finally {
+      isActionPending.value = false;
+    }
+  };
+
+  const resumeIndexing = async () => {
+    if (!currentProject.value || isActionPending.value || !isPaused.value) return;
+    const projectId = currentProject.value.id;
+    const previousStatus = progress.value.status;
+    isActionPending.value = true;
+    progress.value = { ...progress.value, status: 'indexing' };
+    try {
+      await backend.resumeIndexing(projectId);
+    } catch (error: any) {
+      progress.value = { ...progress.value, status: previousStatus };
+      toast.error(`Failed to resume indexing: ${error?.message || String(error)}`);
+    } finally {
+      isActionPending.value = false;
+    }
+  };
+
+  const stopIndexing = async () => {
+    if (!currentProject.value || isActionPending.value || (!isIndexing.value && !isPaused.value)) {
+      return;
+    }
+    const projectId = currentProject.value.id;
+    const previousProgress = { ...progress.value };
+    isActionPending.value = true;
+    progress.value = { ...progress.value, status: 'idle', currentFile: '', error: '' };
+    try {
+      await backend.stopIndexing(projectId);
+      void loadProjectStats();
+    } catch (error: any) {
+      progress.value = previousProgress;
+      toast.error(`Failed to stop indexing: ${error?.message || String(error)}`);
+    } finally {
+      isActionPending.value = false;
     }
   };
 
@@ -200,17 +234,6 @@ export function useIndexingView() {
         loadProjectStats();
         fetchIndexedFiles();
       }
-      if (payload.status === 'error') indexingEnabled.value = false;
-
-      const projectId = currentProject.value?.id;
-      if (payload.status === 'completed' && indexingEnabled.value && projectId) {
-        triggerIndexingRun().then((started) => {
-          if (!started) {
-            indexingEnabled.value = false;
-            backend.setProjectIndexing(projectId, false);
-          }
-        });
-      }
     });
 
     if (!currentProject.value) return;
@@ -220,7 +243,6 @@ export function useIndexingView() {
       await loadProjectStats();
       if (!currentProject.value) return;
 
-      indexingEnabled.value = currentProject.value.isIndexing;
       progress.value = await backend.getIndexingProgress(currentProject.value.id);
       await fetchIndexedFiles();
       supportedExtensions.value = (await backend.getSupportedExtensions()) || [];
@@ -242,14 +264,12 @@ export function useIndexingView() {
         await refreshCurrentProject();
         await loadProjectStats();
         if (!currentProject.value) return;
-        indexingEnabled.value = currentProject.value.isIndexing;
-        progress.value = { totalFiles: 0, processedFiles: 0, currentFile: '', status: 'idle' };
+        progress.value = await backend.getIndexingProgress(currentProject.value.id);
         await fetchIndexedFiles();
       } finally {
         isInitializing.value = false;
       }
     } else if (!project) {
-      indexingEnabled.value = false;
       progress.value = { totalFiles: 0, processedFiles: 0, currentFile: '', status: 'idle' };
       indexedFiles.value = [];
       projectStats.value = null;
@@ -260,7 +280,6 @@ export function useIndexingView() {
   return {
     currentProject,
     progress,
-    indexingEnabled,
     projectStats,
     statsError,
     isLoadingStats,
@@ -272,7 +291,10 @@ export function useIndexingView() {
     sortKey,
     sortOrder,
     isIndexing,
+    isPaused,
     isReindexing,
+    isActionPending,
+    continuousIndexingEnabled,
     progressPercentage,
     hasCurrentProject,
     includePathsCount,
@@ -280,7 +302,10 @@ export function useIndexingView() {
     availableLanguages,
     displayedFiles,
     toggleSort,
-    toggleContinuousIndexing,
+    startIndexing,
+    pauseIndexing,
+    resumeIndexing,
+    stopIndexing,
     reindexProject,
     refreshAfterSettingsSave,
   };

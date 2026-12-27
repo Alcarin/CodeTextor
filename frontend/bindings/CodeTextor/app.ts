@@ -295,6 +295,13 @@ export function ListProjects(): $CancellablePromise<(models$0.Project | null)[] 
 }
 
 /**
+ * PauseIndexing pauses the active indexing process for a given project.
+ */
+export function PauseIndexing(projectID: string): $CancellablePromise<void> {
+    return $Call.ByID(3082745261, projectID);
+}
+
+/**
  * ProjectExists checks if a project exists.
  * Exposed to frontend as: window.go.main.App.ProjectExists
  */
@@ -321,6 +328,13 @@ export function ReindexProject(projectID: string): $CancellablePromise<void> {
  */
 export function ResetProjectIndex(projectID: string): $CancellablePromise<void> {
     return $Call.ByID(2257395, projectID);
+}
+
+/**
+ * ResumeIndexing resumes a paused indexing process for a given project.
+ */
+export function ResumeIndexing(projectID: string): $CancellablePromise<void> {
+    return $Call.ByID(2408230298, projectID);
 }
 
 /**

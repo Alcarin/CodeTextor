@@ -50,11 +50,24 @@ const emit = defineEmits<{
           ]"
         >
           <td class="px-3 py-3 @[760px]:px-4">
-            <UiBadge v-if="project.isIndexing" variant="warning" size="sm">Indexing</UiBadge>
-            <UiBadge v-else-if="currentProjectId === project.id" variant="accent" size="sm">
-              Active
-            </UiBadge>
-            <UiBadge v-else variant="neutral" size="sm">Idle</UiBadge>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <UiBadge v-if="project.isIndexing" variant="warning" size="sm">Indexing</UiBadge>
+              <UiBadge v-else-if="currentProjectId === project.id" variant="accent" size="sm">
+                Selected
+              </UiBadge>
+              <UiBadge v-else variant="neutral" size="sm">Idle</UiBadge>
+              <UiBadge
+                :variant="project.config?.continuousIndexing ? 'success' : 'neutral'"
+                size="sm"
+                :title="
+                  project.config?.continuousIndexing
+                    ? 'Continuous indexing enabled — watching files automatically'
+                    : 'Manual indexing only'
+                "
+              >
+                {{ project.config?.continuousIndexing ? 'Watching' : 'Manual' }}
+              </UiBadge>
+            </div>
           </td>
           <td class="px-3 py-3 @[760px]:px-4">
             <div class="flex items-center gap-2">

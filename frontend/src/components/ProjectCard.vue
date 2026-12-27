@@ -46,8 +46,21 @@ const emit = defineEmits<{
           </div>
         </div>
 
-        <UiBadge v-if="project.isIndexing" variant="warning" size="sm">Indexing</UiBadge>
-        <UiBadge v-else-if="isActive" variant="accent" size="sm">Active</UiBadge>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <UiBadge v-if="project.isIndexing" variant="warning" size="sm">Indexing</UiBadge>
+          <UiBadge v-else-if="isActive" variant="accent" size="sm">Selected</UiBadge>
+          <UiBadge
+            :variant="project.config?.continuousIndexing ? 'success' : 'neutral'"
+            size="sm"
+            :title="
+              project.config?.continuousIndexing
+                ? 'Continuous indexing enabled — watching files automatically'
+                : 'Manual indexing only'
+            "
+          >
+            {{ project.config?.continuousIndexing ? 'Watching' : 'Manual' }}
+          </UiBadge>
+        </div>
       </div>
 
       <UiProgressBar

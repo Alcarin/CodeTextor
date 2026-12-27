@@ -36,6 +36,8 @@ vi.mock('../api/backend', () => ({
     selectDirectory: vi.fn().mockResolvedValue('/tmp'),
     setProjectIndexing: vi.fn().mockResolvedValue(undefined),
     startIndexing: vi.fn().mockResolvedValue(undefined),
+    pauseIndexing: vi.fn().mockResolvedValue(undefined),
+    resumeIndexing: vi.fn().mockResolvedValue(undefined),
     stopIndexing: vi.fn().mockResolvedValue(undefined),
     reindexProject: vi.fn().mockResolvedValue(undefined),
     updateProjectConfig: vi.fn().mockResolvedValue({}),
@@ -204,9 +206,8 @@ describe('IndexingView.vue', () => {
     });
     await flushPromises();
 
-    const reindexBtn = wrapper.findAll('.summary-actions button').find((b) => b.text().includes('Reindex'));
-    expect(reindexBtn).toBeDefined();
-    await reindexBtn!.trigger('click');
+    const reindexBtn = wrapper.get('[aria-label="Reindex project"]');
+    await reindexBtn.trigger('click');
 
     const dialog = wrapper.findComponent({ name: 'UiConfirmDialog' });
     expect(dialog.exists()).toBe(true);
@@ -267,5 +268,88 @@ describe('IndexingView.vue', () => {
     expect(getRowFiles()[0]).toContain('large.ts');
     expect(getRowFiles()[1]).toContain('medium.ts');
     expect(getRowFiles()[2]).toContain('small.ts');
+  });
+
+  it('shows read-only auto-watch badge matching project config', async () => {
+    currentProjectRef.value = mockProject({ config: { ...mockProject().config, continuousIndexing: true } });
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+    expect(wrapper.text()).toContain('Auto-watch: On');
+    expect(wrapper.find('[aria-label="Toggle continuous indexing"]').exists()).toBe(false);
+  });
+
+  it('starts, pauses, resumes, and stops indexing via icon-only toolbar controls', async () => {
+    currentProjectRef.value = mockProject({ isIndexing: false });
+    backendMock.getIndexingProgress.mockResolvedValue({
+      totalFiles: 10,
+      processedFiles: 2,
+      currentFile: 'a.ts',
+      status: 'idle',
+    });
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    // Start from idle
+    await wrapper.get('[aria-label="Start indexing"]').trigger('click');
+    await flushPromises();
+    expect(backendMock.startIndexing).toHaveBeenCalledWith('p1');
+    expect(wrapper.find('.status-line').text()).toContain('Status: INDEXING');
+
+    // Pause while indexing
+    await wrapper.get('[aria-label="Pause indexing"]').trigger('click');
+    await flushPromises();
+    expect(backendMock.pauseIndexing).toHaveBeenCalledWith('p1');
+    expect(wrapper.find('.status-line').text()).toContain('Status: PAUSED');
+
+    // Resume from paused
+    await wrapper.get('[aria-label="Resume indexing"]').trigger('click');
+    await flushPromises();
+    expect(backendMock.resumeIndexing).toHaveBeenCalledWith('p1');
+    expect(wrapper.find('.status-line').text()).toContain('Status: INDEXING');
+
+    // Stop while indexing
+    await wrapper.get('[aria-label="Stop indexing"]').trigger('click');
+    await flushPromises();
+    expect(backendMock.stopIndexing).toHaveBeenCalledWith('p1');
+    expect(wrapper.find('.status-line').text()).toContain('Status: IDLE');
+  });
+
+  it('reverts optimistic status if pauseIndexing fails', async () => {
+    backendMock.pauseIndexing.mockRejectedValueOnce(new Error('pause failed'));
+    backendMock.getIndexingProgress.mockResolvedValue({
+      totalFiles: 10,
+      processedFiles: 2,
+      currentFile: 'a.ts',
+      status: 'indexing',
+    });
+    currentProjectRef.value = mockProject({ isIndexing: true });
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    await wrapper.get('[aria-label="Pause indexing"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.status-line').text()).toContain('Status: INDEXING');
+  });
+
+  it('fetches live indexing progress when switching active project', async () => {
+    currentProjectRef.value = mockProject({ id: 'p1', name: 'Project 1' });
+    const wrapper = mount(IndexingView);
+    await flushPromises();
+
+    backendMock.getIndexingProgress.mockResolvedValueOnce({
+      totalFiles: 100,
+      processedFiles: 52,
+      currentFile: 'docs/README.md',
+      status: 'paused',
+    });
+
+    currentProjectRef.value = mockProject({ id: 'p2', name: 'Project 2' });
+    await flushPromises();
+
+    expect(backendMock.getIndexingProgress).toHaveBeenCalledWith('p2');
+    expect(wrapper.find('.global-progress-meta').text()).toContain('52% complete');
+    expect(wrapper.find('.global-progress-meta').text()).toContain('52 / 100 files');
+    expect(wrapper.find('.status-line').text()).toContain('Status: PAUSED');
   });
 });

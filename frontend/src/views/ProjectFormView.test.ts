@@ -358,4 +358,21 @@ describe('ProjectFormView.vue', () => {
 
     wrapper.unmount();
   });
+
+  it('renders an unambiguous continuous indexing toggle with On/Off state and description', async () => {
+    projectFormTargetRef.value = createMockProject();
+    const wrapper = mount(ProjectFormView);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Watch files automatically');
+    expect(wrapper.text()).toContain('Off');
+    expect(wrapper.text()).toContain('Background file watching is disabled');
+
+    const toggle = wrapper.get('#continuous-indexing');
+    await toggle.trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('On');
+    expect(wrapper.text()).toContain('Watches included folders in the background');
+  });
 });

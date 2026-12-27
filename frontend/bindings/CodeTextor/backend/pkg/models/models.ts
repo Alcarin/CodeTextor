@@ -247,7 +247,7 @@ export interface IndexingProgress {
     "currentFile": string;
 
     /**
-     * e.g., "idle", "indexing", "linking", "completed", "error"
+     * e.g., "idle", "indexing", "linking", "paused", "completed", "error"
      */
     "status": IndexingStatus;
     "error"?: string;
@@ -277,6 +277,11 @@ export enum IndexingStatus {
      * IndexingStatusLinking indicates the indexer is resolving symbol usages after the initial scan.
      */
     IndexingStatusLinking = "linking",
+
+    /**
+     * IndexingStatusPaused indicates the indexer is temporarily paused by the user.
+     */
+    IndexingStatusPaused = "paused",
 
     /**
      * IndexingStatusCompleted indicates the indexer has finished a run.

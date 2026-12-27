@@ -173,6 +173,8 @@ const (
 	IndexingStatusIndexing IndexingStatus = "indexing"
 	// IndexingStatusLinking indicates the indexer is resolving symbol usages after the initial scan.
 	IndexingStatusLinking IndexingStatus = "linking"
+	// IndexingStatusPaused indicates the indexer is temporarily paused by the user.
+	IndexingStatusPaused IndexingStatus = "paused"
 	// IndexingStatusCompleted indicates the indexer has finished a run.
 	IndexingStatusCompleted IndexingStatus = "completed"
 	// IndexingStatusError indicates the indexer stopped due to an error.
@@ -186,7 +188,7 @@ type IndexingProgress struct {
 	LinkingTotal     int32          `json:"linkingTotal,omitempty"`
 	LinkingProcessed int32          `json:"linkingProcessed,omitempty"`
 	CurrentFile      string         `json:"currentFile"`
-	Status           IndexingStatus `json:"status"` // e.g., "idle", "indexing", "linking", "completed", "error"
+	Status           IndexingStatus `json:"status"` // e.g., "idle", "indexing", "linking", "paused", "completed", "error"
 	Error            string         `json:"error,omitempty"`
 }
 

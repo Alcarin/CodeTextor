@@ -531,3 +531,72 @@ func TestChunkBudgetGateMonolithicFileDoesNotDeadlock(t *testing.T) {
 		t.Fatal("timed out waiting for second acquire after release")
 	}
 }
+
+func TestIndexerPauseResumeAndStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	idx := &Indexer{
+		progress:       &models.IndexingProgress{Status: models.IndexingStatusIndexing},
+		ctx:            ctx,
+		cancel:         cancel,
+		debounceTimers: make(map[string]*time.Timer),
+	}
+
+	if !idx.Pause() {
+		t.Fatal("expected Pause to succeed while indexing")
+	}
+	if got := idx.GetProgress().Status; got != models.IndexingStatusPaused {
+		t.Fatalf("expected status paused, got %s", got)
+	}
+
+	waited := make(chan bool, 1)
+	go func() {
+		waited <- idx.waitIfPaused()
+	}()
+
+	select {
+	case <-waited:
+		t.Fatal("expected waitIfPaused to block while paused")
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	if !idx.Resume() {
+		t.Fatal("expected Resume to succeed while paused")
+	}
+	if got := idx.GetProgress().Status; got != models.IndexingStatusIndexing {
+		t.Fatalf("expected status restored to indexing, got %s", got)
+	}
+
+	select {
+	case ok := <-waited:
+		if !ok {
+			t.Fatal("expected waitIfPaused to return true after resume")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for waitIfPaused to unblock after resume")
+	}
+
+	// Verify Stop unblocks a paused indexer and transitions status to idle
+	if !idx.Pause() {
+		t.Fatal("expected second Pause to succeed")
+	}
+	stopped := make(chan bool, 1)
+	go func() {
+		stopped <- idx.waitIfPaused()
+	}()
+	time.Sleep(20 * time.Millisecond)
+	idx.Stop()
+
+	select {
+	case ok := <-stopped:
+		if ok {
+			t.Fatal("expected waitIfPaused to return false after Stop")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for waitIfPaused to unblock after Stop")
+	}
+	if got := idx.GetProgress().Status; got != models.IndexingStatusIdle {
+		t.Fatalf("expected status idle after Stop, got %s", got)
+	}
+}
