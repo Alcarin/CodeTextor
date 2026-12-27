@@ -6,6 +6,13 @@
 
 **Give AI coding agents deep, instant understanding of your codebase — 100% local.**
 
+<p align="center">
+  <a href="https://github.com/Alcarin/CodeTextor/actions/workflows/release.yml"><img src="https://github.com/Alcarin/CodeTextor/actions/workflows/release.yml/badge.svg" alt="Release Build" /></a>
+  <a href="https://github.com/Alcarin/CodeTextor/releases"><img src="https://img.shields.io/github/v/release/Alcarin/CodeTextor?include_prereleases&amp;label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/Alcarin/CodeTextor/attestations"><img src="https://img.shields.io/badge/build%20provenance-attested-2ea44f?logo=github" alt="Build Provenance Attested" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platforms: Windows, macOS, Linux" />
+</p>
+
 A desktop semantic code indexer, static analysis engine, and [MCP](https://modelcontextprotocol.io/) server that helps LLMs, IDEs, and coding agents find the right code faster using far fewer tokens.
 
 [Quick Start](#quick-start) •

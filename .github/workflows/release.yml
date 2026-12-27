@@ -16,6 +16,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           # Linux builds
@@ -28,13 +29,10 @@ jobs:
             platform: windows/amd64
             tag: windows-amd64
 
-          # macOS builds (universal binary support)
+          # macOS builds (arm64 + amd64 built sequentially on a single runner)
           - os: macos-latest
-            platform: darwin/amd64
-            tag: macos-amd64
-          - os: macos-latest
-            platform: darwin/arm64
-            tag: macos-arm64
+            platform: darwin
+            tag: macos
 
     runs-on: ${{ matrix.os }}
 
@@ -119,30 +117,30 @@ jobs:
           fi
         shell: bash
 
-      - name: Build Wails App (macOS)
+      - name: Build and Package Wails App (macOS)
         if: matrix.os == 'macos-latest'
         run: |
           VERSION=${{ github.ref_name }}
-          ARCH=${{ matrix.platform == 'darwin/arm64' && 'arm64' || 'amd64' }}
           LDFLAGS="-X 'CodeTextor/backend/pkg/config.Version=$VERSION'"
-          wails3 task darwin:package ARCH="$ARCH" EXTRA_LDFLAGS="$LDFLAGS"
-        shell: bash
-
-      - name: Package and Rename (macOS)
-        if: startsWith(matrix.platform, 'darwin/')
-        run: |
-          VERSION=${{ github.ref_name }}
-          cd build/bin
-          zip -r "CodeTextor-$VERSION-${{ matrix.tag }}.zip" CodeTextor.app
-          cp -R CodeTextor.app CodeTextor-upx.app
-          if upx --best --force-macos "CodeTextor-upx.app/Contents/MacOS/CodeTextor"; then
-            xattr -cr CodeTextor-upx.app
-            codesign --force --deep --sign - CodeTextor-upx.app
-            zip -r "CodeTextor-$VERSION-${{ matrix.tag }}-upx.zip" CodeTextor-upx.app
-          else
-            echo "::warning::UPX compression failed on macOS (${{ matrix.tag }}); skipping -upx artifact"
-          fi
-          rm -rf CodeTextor.app CodeTextor-upx.app
+          for ARCH in arm64 amd64; do
+            TAG="macos-${ARCH}"
+            echo "=== Building macOS (${ARCH}) ==="
+            rm -rf build/bin/CodeTextor.app build/bin/CodeTextor-upx.app
+            wails3 task darwin:package ARCH="$ARCH" EXTRA_LDFLAGS="$LDFLAGS"
+            (
+              cd build/bin
+              zip -r "CodeTextor-${VERSION}-${TAG}.zip" CodeTextor.app
+              cp -R CodeTextor.app CodeTextor-upx.app
+              if upx --best --force-macos "CodeTextor-upx.app/Contents/MacOS/CodeTextor"; then
+                xattr -cr CodeTextor-upx.app
+                codesign --force --deep --sign - CodeTextor-upx.app
+                zip -r "CodeTextor-${VERSION}-${TAG}-upx.zip" CodeTextor-upx.app
+              else
+                echo "::warning::UPX compression failed on macOS (${TAG}); skipping -upx artifact"
+              fi
+              rm -rf CodeTextor.app CodeTextor-upx.app
+            )
+          done
         shell: bash
 
       - name: Upload Build Artifacts
@@ -235,7 +233,7 @@ jobs:
             echo "| Windows (x64) | \`CodeTextor-${TAG}-windows-amd64.exe\` | Portable executable |"
             echo "| Linux (x64) | \`CodeTextor-${TAG}-linux-amd64\` | Standalone binary (\`chmod +x\` before running) |"
             echo "| macOS (Apple Silicon) | \`CodeTextor-${TAG}-macos-arm64.zip\` | App bundle for M-series Macs |"
-            echo "| macOS (Intel) | \`CodeTextor-${TAG}-macos-amd64.zip\` | App bundle for Intel Macs (when available) |"
+            echo "| macOS (Intel) | \`CodeTextor-${TAG}-macos-amd64.zip\` | App bundle for Intel Macs |"
             echo ""
             echo "*Variants ending in \`-upx\` are compressed with UPX for a smaller download size.*"
             echo ""
