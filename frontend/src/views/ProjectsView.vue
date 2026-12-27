@@ -90,6 +90,7 @@ onMounted(() => {
     const p = projects.value.find((prj) => prj.id === payload.projectId);
     if (!p) return;
 
+    const wasIndexing = p.isIndexing;
     p.isIndexing = payload.status === 'indexing' || payload.status === 'linking';
     if (!p.stats) {
       p.stats = {
@@ -106,7 +107,7 @@ onMounted(() => {
       p.stats.totalFiles = payload.totalFiles;
       p.stats.indexingProgress =
         payload.totalFiles > 0 ? payload.processedFiles / payload.totalFiles : 0;
-      if (payload.status === 'completed') {
+      if (payload.status === 'completed' || (wasIndexing && !p.isIndexing && payload.status === 'idle')) {
         p.stats.lastIndexedAtUnix = Math.floor(Date.now() / 1000);
       }
     }

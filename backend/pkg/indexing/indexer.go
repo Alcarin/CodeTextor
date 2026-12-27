@@ -563,10 +563,15 @@ func (i *Indexer) startWatcher() {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		log.Printf("Failed to create file watcher: %v", err)
+		i.setProgressStatus(models.IndexingStatusIdle)
 		return
 	}
 	i.watcher = watcher
 	defer i.watcher.Close()
+
+	// Transition to Idle as soon as indexing/linking completes so the UI doesn't stay
+	// stuck on "Indexing" while registering subdirectories on large repositories.
+	i.setProgressStatus(models.IndexingStatusIdle)
 
 	includePaths := resolveIncludePaths(i.project.Config.RootPath, i.project.Config.IncludePaths)
 	for _, path := range includePaths {
@@ -581,8 +586,6 @@ func (i *Indexer) startWatcher() {
 			return nil
 		})
 	}
-
-	i.setProgressStatus(models.IndexingStatusIdle)
 
 	for {
 		select {
@@ -885,6 +888,10 @@ func (i *Indexer) Stop() {
 	i.debounceMu.Unlock()
 	if i.watcher != nil { i.watcher.Close() }
 	i.cancel()
+	status := i.GetProgress().Status
+	if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking {
+		i.setProgressStatus(models.IndexingStatusIdle)
+	}
 }
 
 func (i *Indexer) watchDirectoryRecursive(dirPath string, indexExistingFiles bool) {
