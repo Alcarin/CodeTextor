@@ -7,15 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0-rc.1] - 2026-12-26
+## [1.0.0-rc.1] - 2026-12-27
 
 ### Added
 
 - **One-Click AI & IDE Integration**: Connect your favorite coding assistants directly from the **MCP** tab without manually editing config files:
-  - Install the **Antigravity Plugin** and **Workspace Skill** into your project with built-in update detection.
+  - Install the **Antigravity Plugin** (now with enriched metadata and an embedded CodeTextor logo) and **Workspace Skill** into your project with built-in update detection.
   - Automatically add CodeTextor to **Claude Code**, **Gemini CLI**, **Cursor**, **VS Code**, and **Codex CLI** while preserving your existing server configurations.
-- **New `llama.cpp` Support (GGUF Models)**: Run local GGUF embedding models with automatic one-click runtime setup and GPU acceleration (Vulkan on Windows/Linux, Metal on macOS), with seamless CPU fallback when needed.
-- **31 Ready-to-Use Embedding Models**: Browse and download from an expanded catalog covering lightweight, multilingual, and code-specialized models — including Qwen3 Embedding, EmbeddingGemma, BGE-M3, Snowflake Arctic Embed v2, Nomic Embed Code, and Jina Code.
+- **New `llama.cpp` Support (GGUF Models)**: Run local GGUF embedding models with automatic one-click runtime setup, official monochrome engine icons for `llama.cpp` and ONNX, and GPU acceleration (Vulkan on Windows/Linux, Metal on macOS), with seamless CPU fallback when needed.
+- **31 Ready-to-Use Embedding Models**: Browse, download, and **delete** downloaded models from an expanded catalog covering lightweight, multilingual, and code-specialized models — including Qwen3 Embedding, EmbeddingGemma, BGE-M3, Snowflake Arctic Embed v2, Nomic Embed Code, and Jina Code.
+- **Indexing Controls & Safety**:
+  - **Pause & Resume** active indexing runs directly from the UI, with clearer auto-watch settings.
+  - **Model Change Confirmation**: Prompts before switching a project's embedding model to prevent accidental re-indexing, plus a filtered project selector.
+  - **Linking Progress UI**: Live progress feedback during symbol/reference linking.
+- **Custom Indexes Directory**: Set `CODETEXTOR_INDEXES_DIR` to override the default storage location for project databases.
 - **Interactive Analytics Dashboard**: Explore your codebase at a glance in the new **Stats** view with interactive charts for language breakdown, symbol distribution, file sizes, documentation coverage, and code health metrics.
 - **New Insights & Cleanup Tools for AI Agents**:
   - **Project Analytics**: Get a compact summary of codebase size, structure, health, and dependencies.
@@ -25,15 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improved
 
-- **Redesigned Desktop Experience**: A cleaner, modern dark interface featuring a frameless window, collapsible sidebar navigation, dedicated **Settings** and **Project Configuration** views, and faster access to per-project options.
-- **Faster & More Responsive Indexing**: Smarter GPU selection on dual-GPU machines, better handling of large files, and prioritized semantic search so searches stay fast even while indexing is running in the background.
+- **Redesigned Desktop Experience**: A cleaner, modern dark interface featuring a frameless window, collapsible sidebar navigation, container-query responsive tables, improved accessibility (a11y), dedicated **Settings** and **Project Configuration** views, and faster access to per-project options.
+- **Faster & More Responsive Indexing & Projects View**: Fast-path skipping for unchanged files, indexed `outline_nodes(name)` lookup for faster linking, optimized `ListProjects` with a live indexes watcher and push updates, smarter GPU selection on dual-GPU machines, better handling of large files, and prioritized semantic search while indexing runs in the background.
 - **Better Code Exploration**: Improved **Outline** and **Chunks** views with on-demand syntax highlighting, smarter size sorting, and direct links back to the **Indexing** view.
 - **Clearer Project Cards**: More consistent layout with aligned actions, cleaner metadata, and clearer indexing status indicators.
-- **Upgraded Desktop Platform**: Updated the underlying desktop runtime and dependencies for improved stability and cross-platform consistency.
+- **Upgraded Desktop Platform & Release Pipeline**: Updated the underlying desktop runtime and dependencies for improved cross-platform consistency. GitHub Actions now produces standard and UPX-compressed builds for Windows (including NSIS installer), Linux, and macOS, along with `SHA256SUMS.txt` checksums, build provenance attestations, and changelog-backed release notes.
 
 ### Fixed
 
-- **Greater Stability Under Heavy Workloads**: Eliminated crashes and stalls during large codebase indexing, background updates, and safe shutdown when unloading models.
+- **Greater Stability Under Heavy Workloads**: Eliminated crashes, concurrency race conditions, and stalls during large codebase indexing, background updates, and safe shutdown when unloading models.
+- **Indexing State & Multi-Project Resilience**: Fixed issues where projects could get stuck in the indexing state and improved resilience when changing models across multiple projects.
+- **Cross-Platform Build & Packaging Fixes**: Fixed the Windows NSIS installer output path (`build/bin`) and naming, resolved macOS icon generation issues, and aligned CI dependencies (GTK4, NSIS, Node.js 24).
+
+### Security
+
+- **Hardened MCP & File Paths**: Tightened path validation and boundary checks across MCP handlers and file access operations.
 
 ## [0.1.0] - 2026-04-10
 

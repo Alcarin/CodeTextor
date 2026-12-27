@@ -7,9 +7,11 @@ on:
     tags:
       - 'v*'
 
-# Necessary permissions to create a release
+# Necessary permissions to create a release and sign build provenance attestations
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -103,6 +105,11 @@ jobs:
           # Build portable binary + NSIS installer in a single pass with VERSION injected
           wails3 task windows:package ARCH=amd64 EXTRA_LDFLAGS="$LDFLAGS"
           OUT="build/bin/CodeTextor-$VERSION-${{ matrix.tag }}"
+          if [ -f "build/bin/CodeTextor-amd64-installer.exe" ]; then
+            mv "build/bin/CodeTextor-amd64-installer.exe" "${OUT}-installer.exe"
+          else
+            echo "::warning::Expected installer build/bin/CodeTextor-amd64-installer.exe not found"
+          fi
           cp "build/bin/CodeTextor.exe" "${OUT}.exe"
           cp "build/bin/CodeTextor.exe" "${OUT}-upx.exe"
           rm -f "build/bin/CodeTextor.exe"
@@ -138,37 +145,129 @@ jobs:
           rm -rf CodeTextor.app CodeTextor-upx.app
         shell: bash
 
-      - name: Upload Build Artifacts (Manual Run)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CodeTextor-${{ matrix.tag }}
+          if-no-files-found: error
           path: |
             build/bin/CodeTextor-*
             build/bin/*.exe
             build/bin/*.deb
             build/bin/*.rpm
 
-      - name: Create Release and Upload Artifacts
-        if: startsWith(github.ref, 'refs/tags/')
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate Checksums
+        run: |
+          cd release-assets
+          sha256sum * > /tmp/SHA256SUMS.txt
+          mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          cat SHA256SUMS.txt
+        shell: bash
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release-assets/*'
+
+      - name: Prepare Release Notes
+        id: notes
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER="${TAG#v}"
+          REPO="${{ github.repository }}"
+
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            PRE_BANNER="> [!NOTE]\n> This is a **pre-release** build (\`${TAG}\`). It may contain rough edges before the final release.\n"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            PRE_BANNER=""
+          fi
+
+          CHANGELOG_BODY=$(awk -v ver="$VER" '
+            { sub(/\r$/, "") }
+            index($0, "## [" ver "]") == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { lines[++n] = $0 }
+            END {
+              start = 1; while (start <= n && lines[start] == "") start++
+              end = n; while (end >= start && lines[end] == "") end--
+              for (i = start; i <= end; i++) print lines[i]
+            }
+          ' docs/CHANGELOG.md)
+
+          if [ -z "$CHANGELOG_BODY" ]; then
+            CHANGELOG_BODY="See the [full changelog](https://github.com/${REPO}/blob/${TAG}/docs/CHANGELOG.md) or the auto-generated release notes below."
+          fi
+
+          {
+            echo "## CodeTextor ${TAG}"
+            echo ""
+            if [ -n "$PRE_BANNER" ]; then
+              printf "%b\n" "$PRE_BANNER"
+            fi
+            echo "### Highlights"
+            echo ""
+            echo "$CHANGELOG_BODY"
+            echo ""
+            echo "---"
+            echo ""
+            echo "### Downloads"
+            echo ""
+            echo "| Platform | File | Notes |"
+            echo "| --- | --- | --- |"
+            echo "| Windows (x64) | \`CodeTextor-${TAG}-windows-amd64-installer.exe\` | Recommended NSIS installer |"
+            echo "| Windows (x64) | \`CodeTextor-${TAG}-windows-amd64.exe\` | Portable executable |"
+            echo "| Linux (x64) | \`CodeTextor-${TAG}-linux-amd64\` | Standalone binary (\`chmod +x\` before running) |"
+            echo "| macOS (Apple Silicon) | \`CodeTextor-${TAG}-macos-arm64.zip\` | App bundle for M-series Macs |"
+            echo "| macOS (Intel) | \`CodeTextor-${TAG}-macos-amd64.zip\` | App bundle for Intel Macs (when available) |"
+            echo ""
+            echo "*Variants ending in \`-upx\` are compressed with UPX for a smaller download size.*"
+            echo ""
+            echo "### Verification"
+            echo ""
+            echo "All release binaries are built directly by GitHub Actions with **build provenance attestations** and SHA-256 checksums (\`SHA256SUMS.txt\`)."
+            echo ""
+            echo "\`\`\`bash"
+            echo "# Verify GitHub build provenance (requires GitHub CLI)"
+            echo "gh attestation verify <file> --owner ${GITHUB_REPOSITORY_OWNER}"
+            echo ""
+            echo "# Verify SHA-256 checksum"
+            echo "sha256sum -c SHA256SUMS.txt --ignore-missing"
+            echo "\`\`\`"
+            echo ""
+            echo "### First-Run Notice (Unsigned Binaries)"
+            echo ""
+            echo "These binaries are **not code-signed yet**, so your OS may display a security warning on first launch:"
+            echo "- **Windows**: Click **More info** → **Run anyway** in SmartScreen."
+            echo "- **macOS**: Remove the quarantine attribute if Gatekeeper blocks the app: \`xattr -cr /path/to/CodeTextor.app\`."
+            echo "- **Linux**: Make the binary executable: \`chmod +x CodeTextor-${TAG}-linux-amd64\`."
+            echo ""
+            echo "Prefer building locally? Follow the instructions in the [README](https://github.com/${REPO}#build-from-source)."
+          } > release_body.md
+        shell: bash
+
+      - name: Create Draft Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            build/bin/CodeTextor-*
-            build/bin/*.exe
-            build/bin/*.deb
-            build/bin/*.rpm
           draft: true
-          body: |
-            ## 🧠 CodeTextor Release ${{ github.ref_name }}
-
-            This is an automated build of CodeTextor version **${{ github.ref_name }}**.
-
-            ### ⚠️ Security Notice
-            These binaries are **not signed**. Your operating system (Windows Defender, macOS Gatekeeper, etc.) will likely show security warnings when you try to run them.
-
-            **You can:**
-            1. **Proceed with installation**: These binaries are automatically built by GitHub Actions directly from this repository's source code, ensuring that the executable corresponds exactly to the published code. However, you will need to manually bypass the security warning since the binaries are not digitally signed.
-            2. **Build from source**: This is the recommended approach. If you have Go, Node.js, and Wails installed, follow the instructions in the [README](https://github.com/Alcarin/CodeTextor#build).
-
-            *These artifacts were automatically generated by GitHub Actions.*
+          prerelease: ${{ steps.notes.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          body_path: release_body.md
+          files: |
+            release-assets/*
