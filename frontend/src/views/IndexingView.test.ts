@@ -256,7 +256,9 @@ describe('IndexingView.vue', () => {
 
     const sizeHeader = wrapper.findAll('th').find((th) => th.text().includes('Size'));
     expect(sizeHeader).toBeDefined();
-    await sizeHeader!.trigger('click');
+    const sizeSortBtn = sizeHeader!.find('button');
+    expect(sizeSortBtn.exists()).toBe(true);
+    await sizeSortBtn.trigger('click');
 
     const getRowFiles = () => wrapper.findAll('tbody tr').map((tr) => tr.find('td').text());
     expect(getRowFiles()[0]).toContain('small.ts');
@@ -264,7 +266,7 @@ describe('IndexingView.vue', () => {
     expect(getRowFiles()[2]).toContain('large.ts');
 
     // Toggle descending
-    await sizeHeader!.trigger('click');
+    await sizeSortBtn.trigger('click');
     expect(getRowFiles()[0]).toContain('large.ts');
     expect(getRowFiles()[1]).toContain('medium.ts');
     expect(getRowFiles()[2]).toContain('small.ts');

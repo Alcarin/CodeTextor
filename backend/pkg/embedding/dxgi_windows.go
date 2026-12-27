@@ -62,8 +62,10 @@ var (
 )
 
 func comVtblFunc(obj uintptr, methodIndex uintptr) uintptr {
-	vtbl := *(*uintptr)(unsafe.Pointer(obj))
-	return *(*uintptr)(unsafe.Pointer(vtbl + methodIndex*unsafe.Sizeof(uintptr(0))))
+	// Derive unsafe.Pointer from &obj so go vet's unsafeptr check accepts
+	// dereferencing Windows COM interface pointers returned by syscall.
+	vtblPtr := *(*unsafe.Pointer)(*(*unsafe.Pointer)(unsafe.Pointer(&obj)))
+	return *(*uintptr)(unsafe.Add(vtblPtr, methodIndex*unsafe.Sizeof(uintptr(0))))
 }
 
 // EnumerateDXGIAdapters queries dxgi.dll directly (zero subprocesses, <1ms) to

@@ -18,16 +18,19 @@ type scoredChunkID struct {
 // and the query vector are unit-normalized, cosine similarity reduces to a
 // pure contiguous dot-product with zero SQLite I/O and zero per-row allocations.
 type vectorCache struct {
-	mu      sync.RWMutex
-	valid   bool
-	modelID string
-	dim     int
-	ids     []string
-	vectors []float32 // len == len(ids) * dim, L2-normalized
+	loadMu     sync.Mutex // Serializes SQLite reloads to prevent thundering herd
+	mu         sync.RWMutex
+	generation uint64
+	valid      bool
+	modelID    string
+	dim        int
+	ids        []string
+	vectors    []float32 // len == len(ids) * dim, L2-normalized
 }
 
 func (c *vectorCache) invalidate() {
 	c.mu.Lock()
+	c.generation++
 	c.valid = false
 	c.ids = nil
 	c.vectors = nil
@@ -46,59 +49,83 @@ func (c *vectorCache) ensureLoaded(db *sql.DB, modelID string, dim int) error {
 	}
 	c.mu.RUnlock()
 
-	rows, err := db.Query(`
-		SELECT c.id, c.embedding
-		FROM chunks c
-		WHERE c.embedding_model_id = ?
-	`, modelID)
-	if err != nil {
-		return fmt.Errorf("failed to load chunk embeddings into cache: %w", err)
-	}
-	defer rows.Close()
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
 
-	expectedBytes := dim * 4
-	ids := make([]string, 0, 256)
-	vectors := make([]float32, 0, 256*dim)
-	tmp := make([]float32, dim)
-
-	var id string
-	var embBytes []byte
-	for rows.Next() {
-		if err := rows.Scan(&id, &embBytes); err != nil {
-			return fmt.Errorf("failed to scan chunk embedding for cache: %w", err)
+	for {
+		c.mu.RLock()
+		if c.valid && c.modelID == modelID && c.dim == dim {
+			c.mu.RUnlock()
+			return nil
 		}
-		if len(embBytes) != expectedBytes {
+		capturedGen := c.generation
+		c.mu.RUnlock()
+
+		rows, err := db.Query(`
+			SELECT c.id, c.embedding
+			FROM chunks c
+			WHERE c.embedding_model_id = ?
+		`, modelID)
+		if err != nil {
+			return fmt.Errorf("failed to load chunk embeddings into cache: %w", err)
+		}
+
+		expectedBytes := dim * 4
+		ids := make([]string, 0, 256)
+		vectors := make([]float32, 0, 256*dim)
+		tmp := make([]float32, dim)
+
+		var id string
+		var embBytes []byte
+		var scanErr error
+		for rows.Next() {
+			if err := rows.Scan(&id, &embBytes); err != nil {
+				scanErr = fmt.Errorf("failed to scan chunk embedding for cache: %w", err)
+				break
+			}
+			if len(embBytes) != expectedBytes {
+				continue
+			}
+			var normSq float64
+			for i := 0; i < dim; i++ {
+				off := i * 4
+				v := math.Float32frombits(binary.LittleEndian.Uint32(embBytes[off : off+4]))
+				tmp[i] = v
+				normSq += float64(v) * float64(v)
+			}
+			if normSq == 0 {
+				continue
+			}
+			invNorm := float32(1.0 / math.Sqrt(normSq))
+			for i := 0; i < dim; i++ {
+				tmp[i] *= invNorm
+			}
+			ids = append(ids, id)
+			vectors = append(vectors, tmp...)
+		}
+		rowsErr := rows.Err()
+		_ = rows.Close()
+		if scanErr != nil {
+			return scanErr
+		}
+		if rowsErr != nil {
+			return fmt.Errorf("error iterating chunk embeddings for cache: %w", rowsErr)
+		}
+
+		c.mu.Lock()
+		if c.generation != capturedGen {
+			// A concurrent write invalidated the cache while we were scanning SQLite; retry.
+			c.mu.Unlock()
 			continue
 		}
-		var normSq float64
-		for i := 0; i < dim; i++ {
-			off := i * 4
-			v := math.Float32frombits(binary.LittleEndian.Uint32(embBytes[off : off+4]))
-			tmp[i] = v
-			normSq += float64(v) * float64(v)
-		}
-		if normSq == 0 {
-			continue
-		}
-		invNorm := float32(1.0 / math.Sqrt(normSq))
-		for i := 0; i < dim; i++ {
-			tmp[i] *= invNorm
-		}
-		ids = append(ids, id)
-		vectors = append(vectors, tmp...)
+		c.ids = ids
+		c.vectors = vectors
+		c.modelID = modelID
+		c.dim = dim
+		c.valid = true
+		c.mu.Unlock()
+		return nil
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("error iterating chunk embeddings for cache: %w", err)
-	}
-
-	c.mu.Lock()
-	c.ids = ids
-	c.vectors = vectors
-	c.modelID = modelID
-	c.dim = dim
-	c.valid = true
-	c.mu.Unlock()
-	return nil
 }
 
 // topK scans the contiguous L2-normalized vectors in RAM and returns up to k
@@ -107,7 +134,7 @@ func (c *vectorCache) topK(queryNormalized []float32, k int) []scoredChunkID {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if !c.valid || len(c.ids) == 0 || c.dim != len(queryNormalized) {
+	if k <= 0 || !c.valid || len(c.ids) == 0 || c.dim != len(queryNormalized) {
 		return nil
 	}
 

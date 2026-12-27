@@ -68,13 +68,19 @@ const handleClick = () => {
   <div class="tree-node">
     <div
       :data-outline-node-id="node.id"
+      role="treeitem"
+      tabindex="0"
+      :aria-selected="isSelected"
+      :aria-expanded="hasChildren ? expanded : undefined"
       :class="[
-        'flex cursor-pointer items-center justify-between gap-2 rounded-xs pr-2 py-1 text-xs transition-colors',
+        'flex cursor-pointer items-center justify-between gap-2 rounded-xs pr-2 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
         isSelected
           ? 'bg-accent-subtle text-text-primary'
           : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
       ]"
       @click="handleClick"
+      @keydown.enter.prevent="handleClick"
+      @keydown.space.prevent="handleClick"
     >
       <div
         class="flex min-w-0 flex-1 items-center gap-1.5"
@@ -83,8 +89,9 @@ const handleClick = () => {
         <button
           v-if="hasChildren"
           type="button"
-          class="node-toggle inline-flex h-4 w-4 shrink-0 items-center justify-center text-text-muted hover:text-text-primary cursor-pointer"
+          class="node-toggle inline-flex h-4 w-4 shrink-0 items-center justify-center text-text-muted hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent cursor-pointer"
           aria-label="Toggle symbol children"
+          :aria-expanded="expanded"
           @click="handleToggle"
         >
           <component :is="expanded ? ChevronDown : ChevronRight" class="h-3 w-3" aria-hidden="true" />

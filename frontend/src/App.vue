@@ -83,8 +83,15 @@ watch(currentProject, (newProject) => {
   }
 });
 
+let isUnmounted = false;
+
 onMounted(async () => {
+  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
+    mcpStatus.value = payload;
+  });
+
   await loadCurrentProject();
+  if (isUnmounted) return;
 
   try {
     appVersion.value = await backend.getAppVersion();
@@ -92,6 +99,7 @@ onMounted(async () => {
     console.error('Failed to load app version:', error);
     appVersion.value = 'unknown';
   }
+  if (isUnmounted) return;
 
   if (!currentProject.value && !isNavigationAllowed(currentView.value)) {
     navigateTo('projects');
@@ -99,13 +107,10 @@ onMounted(async () => {
 
   updateFooterStats();
   startStatsPolling();
-
-  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
-    mcpStatus.value = payload;
-  });
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
   statusUnsubscribe?.();
 });
 </script>

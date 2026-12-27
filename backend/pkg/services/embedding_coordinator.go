@@ -37,6 +37,7 @@ type managedEmbeddingClient struct {
 	modelID     string
 	footprintMB int
 	inFlight    int
+	retired     bool
 	lastUsed    time.Time
 }
 
@@ -49,8 +50,9 @@ type clientFactoryFunc func(meta *models.EmbeddingModelInfo) (embedding.Embeddin
 type EmbeddingCoordinator struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
-	clients map[string]*managedEmbeddingClient
-	loading map[string]chan struct{}
+	clients          map[string]*managedEmbeddingClient
+	loading          map[string]chan struct{}
+	loadingFootprint map[string]int
 
 	// Counter-derived FSM inputs
 	activeBulk       map[string]string // projectID -> modelID
@@ -208,8 +210,12 @@ func (c *EmbeddingCoordinator) InvalidateModel(modelID string) {
 	c.mu.Lock()
 	var victim embedding.EmbeddingClient
 	if entry, ok := c.clients[modelID]; ok {
-		victim = entry.client
 		delete(c.clients, modelID)
+		if entry.inFlight == 0 {
+			victim = entry.client
+		} else {
+			entry.retired = true
+		}
 	}
 	c.cond.Broadcast()
 	c.mu.Unlock()
@@ -226,8 +232,12 @@ func (c *EmbeddingCoordinator) UnloadLlamaCppClients() {
 	var victims []embedding.EmbeddingClient
 	for id, entry := range c.clients {
 		if _, ok := entry.client.(*embedding.LlamaCppEmbeddingClient); ok {
-			victims = append(victims, entry.client)
 			delete(c.clients, id)
+			if entry.inFlight == 0 {
+				victims = append(victims, entry.client)
+			} else {
+				entry.retired = true
+			}
 		}
 	}
 	c.cond.Broadcast()
@@ -394,7 +404,7 @@ func (c *EmbeddingCoordinator) acquire(ctx context.Context, meta *models.Embeddi
 				c.applyStateConfigLocked()
 				cl := entry.client
 				c.mu.Unlock()
-				return cl, c.makeReleaseFunc(meta.ID), nil
+				return cl, c.makeReleaseFunc(entry), nil
 			}
 		}
 
@@ -444,18 +454,30 @@ func (c *EmbeddingCoordinator) acquire(ctx context.Context, meta *models.Embeddi
 		// 4. Reserve loading slot and create the new client outside mutex
 		waitCh := make(chan struct{})
 		c.loading[meta.ID] = waitCh
+		if c.loadingFootprint == nil {
+			c.loadingFootprint = make(map[string]int)
+		}
+		c.loadingFootprint[meta.ID] = neededMB
 		c.mu.Unlock()
 
 		newClient, err := c.factory(meta)
 
 		c.mu.Lock()
 		delete(c.loading, meta.ID)
+		delete(c.loadingFootprint, meta.ID)
 		close(waitCh)
 
 		if err != nil {
 			c.cond.Broadcast()
 			c.mu.Unlock()
 			return nil, nil, err
+		}
+
+		if c.closed {
+			c.cond.Broadcast()
+			c.mu.Unlock()
+			_ = newClient.Close()
+			return nil, nil, fmt.Errorf("embedding coordinator is closed")
 		}
 
 		entry := &managedEmbeddingClient{
@@ -470,23 +492,31 @@ func (c *EmbeddingCoordinator) acquire(ctx context.Context, meta *models.Embeddi
 		c.cond.Broadcast()
 		c.mu.Unlock()
 
-		return newClient, c.makeReleaseFunc(meta.ID), nil
+		return newClient, c.makeReleaseFunc(entry), nil
 	}
 }
 
-func (c *EmbeddingCoordinator) makeReleaseFunc(modelID string) func() {
+func (c *EmbeddingCoordinator) makeReleaseFunc(entry *managedEmbeddingClient) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			var toClose embedding.EmbeddingClient
 			c.mu.Lock()
-			if entry, ok := c.clients[modelID]; ok {
+			if entry != nil {
 				if entry.inFlight > 0 {
 					entry.inFlight--
 				}
 				entry.lastUsed = c.nowFunc()
+				if entry.retired && entry.inFlight == 0 {
+					toClose = entry.client
+				}
 			}
 			c.cond.Broadcast()
 			c.mu.Unlock()
+
+			if toClose != nil {
+				_ = toClose.Close()
+			}
 		})
 	}
 }
@@ -581,15 +611,19 @@ func (c *EmbeddingCoordinator) workloadConfigForState(state CoordinatorState, hi
 }
 
 func (c *EmbeddingCoordinator) needsEvictionLocked(neededMB int) bool {
-	if len(c.clients) == 0 {
+	resident := len(c.clients) + len(c.loading)
+	if resident == 0 {
 		return false
 	}
-	if len(c.clients) >= c.budget.maxResidentModels {
+	if resident >= c.budget.maxResidentModels {
 		return true
 	}
 	totalMB := 0
 	for _, entry := range c.clients {
 		totalMB += entry.footprintMB
+	}
+	for _, mb := range c.loadingFootprint {
+		totalMB += mb
 	}
 	return totalMB+neededMB > c.budget.appVRAMBudgetMB
 }

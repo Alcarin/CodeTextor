@@ -22,14 +22,19 @@ const isSelected = computed(() => props.selectedNodeId === props.chunk.id);
 
 <template>
   <div
+    role="treeitem"
+    tabindex="0"
+    :aria-selected="isSelected"
     :class="[
-      'flex cursor-pointer items-center justify-between gap-2 rounded-xs pr-2 py-1 text-xs transition-colors',
+      'flex cursor-pointer items-center justify-between gap-2 rounded-xs pr-2 py-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
       isSelected
         ? 'bg-accent-subtle text-text-primary'
         : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
     ]"
     :style="{ paddingLeft: `${level * 1.1 + 0.35}rem` }"
     @click="emit('click', filePath, chunk)"
+    @keydown.enter.prevent="emit('click', filePath, chunk)"
+    @keydown.space.prevent="emit('click', filePath, chunk)"
   >
     <div class="flex min-w-0 flex-1 items-center gap-1.5">
       <Blocks class="h-3.5 w-3.5 shrink-0 text-accent-hover" aria-hidden="true" />

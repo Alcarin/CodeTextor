@@ -1006,13 +1006,17 @@ func (s *ProjectService) ReindexProject(projectID string) error {
 
 // PauseIndexing pauses the active indexing run for a project.
 func (s *ProjectService) PauseIndexing(projectID string) error {
-	s.indexerManager.PauseIndexer(projectID)
+	if !s.indexerManager.PauseIndexer(projectID) {
+		return fmt.Errorf("project %s has no active indexing run to pause", projectID)
+	}
 	return nil
 }
 
 // ResumeIndexing resumes a paused indexing run for a project.
 func (s *ProjectService) ResumeIndexing(projectID string) error {
-	s.indexerManager.ResumeIndexer(projectID)
+	if !s.indexerManager.ResumeIndexer(projectID) {
+		return fmt.Errorf("project %s has no paused indexing run to resume", projectID)
+	}
 	return nil
 }
 
@@ -1735,15 +1739,19 @@ func resolveIncludePaths(root string, includes []string) []string {
 }
 
 func isPathWithinRoot(root, target string) bool {
-	root = filepath.Clean(root)
-	target = filepath.Clean(target)
-	if root == target {
-		return true
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
 	}
-	if !strings.HasSuffix(root, string(os.PathSeparator)) {
-		root += string(os.PathSeparator)
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
 	}
-	return strings.HasPrefix(target, root)
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 // GetFilePreviews returns files that match the provided configuration.
@@ -1865,6 +1873,14 @@ func (s *ProjectService) GetProjectStructure(projectID string, subPath string, d
 	}
 	
 	absStart := filepath.Join(root, cleanSub)
+	if !isPathWithinRoot(root, absStart) {
+		return nil, fmt.Errorf("subPath %s is outside the project root", subPath)
+	}
+	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+		if realStart, err := filepath.EvalSymlinks(absStart); err == nil && !isPathWithinRoot(realRoot, realStart) {
+			return nil, fmt.Errorf("subPath %s resolves outside the project root", subPath)
+		}
+	}
 
 	var entries []*models.FilePreview
 	dirEntries := make(map[string]*models.FilePreview)
@@ -2250,16 +2266,22 @@ func (s *ProjectService) GetCallGraph(projectID, nodeID, symbolName, path string
 		},
 	}
 
+	if depth <= 0 {
+		depth = 1
+	} else if depth > 5 {
+		depth = 5
+	}
+	const maxCallGraphNodes = 500
+	emittedNodes := 0
 	visited := make(map[string]bool)
 	var buildTree func(nodeID string, d int) []models.CallDetails
 	buildTree = func(nodeID string, d int) []models.CallDetails {
-		if d <= 0 || visited[nodeID] {
+		if d <= 0 || visited[nodeID] || emittedNodes >= maxCallGraphNodes {
 			return nil
 		}
 		visited[nodeID] = true
-		defer func() { visited[nodeID] = false }() // For tree structure, we might want to revisit in different branches? 
-		// Actually, to avoid infinite trees, we keep visited per branch or globally. 
-		// For a call graph tree, global visited is safer to avoid OOM on cycles.
+		emittedNodes++
+		defer func() { visited[nodeID] = false }()
 
 		var calls []models.CallDetails
 
@@ -2551,13 +2573,26 @@ func (s *ProjectService) ReadFileContent(projectID, relativePath string) (string
 	absPath := filepath.Join(normalizedRoot, trimmed)
 	absPath = filepath.Clean(absPath)
 
-	// Security check: ensure path is within project root
+	// Security check: ensure lexical path is within project root
 	if !isPathWithinRoot(normalizedRoot, absPath) {
 		return "", fmt.Errorf("path %s is outside the project root", trimmed)
 	}
 
+	// Resolve symlinks on both root and target to prevent symlink escapes outside root
+	realRoot, err := filepath.EvalSymlinks(normalizedRoot)
+	if err != nil {
+		realRoot = normalizedRoot
+	}
+	realPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read file %s: %w", trimmed, err)
+	}
+	if !isPathWithinRoot(realRoot, realPath) {
+		return "", fmt.Errorf("path %s resolves outside the project root", trimmed)
+	}
+
 	// Read file content
-	content, err := os.ReadFile(absPath)
+	content, err := os.ReadFile(realPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to read file %s: %w", trimmed, err)
 	}
@@ -3012,9 +3047,10 @@ func (s *ProjectService) GrepSearch(projectID string, query string, isRegex bool
 	searchPath := root
 	if subPath != "" {
 		absSubPath := filepath.Join(root, subPath)
-		if isPathWithinRoot(root, absSubPath) {
-			searchPath = absSubPath
+		if !isPathWithinRoot(root, absSubPath) {
+			return nil, fmt.Errorf("subPath %s is outside the project root", subPath)
 		}
+		searchPath = absSubPath
 	}
 
 	var re *regexp.Regexp

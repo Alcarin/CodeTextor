@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -53,6 +54,74 @@ type antigravityMCPConfig struct {
 
 type antigravityMCPServer struct {
 	URL string `json:"url"`
+}
+
+// ensureSafeWorkspaceTarget verifies that targetPath stays within rootPath and
+// that no existing path component between rootPath and targetPath is a symlink.
+func ensureSafeWorkspaceTarget(rootPath, targetPath string) error {
+	if !isPathWithinBase(rootPath, targetPath) {
+		return fmt.Errorf("path %q escapes workspace root", targetPath)
+	}
+	absRoot, err := filepath.Abs(rootPath)
+	if err != nil {
+		return err
+	}
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return err
+	}
+	cur := absRoot
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				break
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to follow symlink at %q", cur)
+		}
+	}
+	return nil
+}
+
+// writeFileAtomic writes data to a temporary file in the same directory and
+// renames it over targetPath so crashes never leave half-written config files.
+func writeFileAtomic(targetPath string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(targetPath)
+	tmp, err := os.CreateTemp(dir, ".codetextor-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // IsLocalHost returns true when the configured host refers to the local machine
@@ -105,7 +174,7 @@ func (m *Manager) InstallAntigravityPlugin(project *models.Project) (*models.Ant
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	serverURL := fmt.Sprintf("%s://%s:%d/mcp/%s", protocol, host, cfg.Port, project.ID)
+	serverURL := fmt.Sprintf("%s://%s:%d/mcp/%s", protocol, host, cfg.Port, url.PathEscape(project.ID))
 
 	slug := sanitizePluginSlug(project.ID)
 	pluginName := "codetextor-" + slug
@@ -171,10 +240,13 @@ func (m *Manager) InstallAntigravityPlugin(project *models.Project) (*models.Ant
 	written := make([]string, 0, len(filesToWrite))
 	for _, f := range filesToWrite {
 		fullPath := filepath.Join(pluginDir, f.rel)
+		if err := ensureSafeWorkspaceTarget(rootPath, fullPath); err != nil {
+			return nil, fmt.Errorf("unsafe target path for %s: %w", f.rel, err)
+		}
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
 			return nil, fmt.Errorf("failed to create directory for %s: %w", f.rel, err)
 		}
-		if err := os.WriteFile(fullPath, f.data, 0o644); err != nil {
+		if err := writeFileAtomic(fullPath, f.data, 0o644); err != nil {
 			return nil, fmt.Errorf("failed to write %s: %w", f.rel, err)
 		}
 		written = append(written, filepath.ToSlash(filepath.Join(relativePath, f.rel)))
@@ -239,10 +311,13 @@ func (m *Manager) InstallWorkspaceSkill(project *models.Project, client string) 
 
 	skillDir := filepath.Join(rootPath, baseDir)
 	skillFile := filepath.Join(skillDir, "SKILL.md")
+	if err := ensureSafeWorkspaceTarget(rootPath, skillFile); err != nil {
+		return nil, fmt.Errorf("unsafe skill target path: %w", err)
+	}
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		return nil, fmt.Errorf("failed to create skill directory: %w", err)
 	}
-	if err := os.WriteFile(skillFile, []byte(skillContent), 0o644); err != nil {
+	if err := writeFileAtomic(skillFile, []byte(skillContent), 0o644); err != nil {
 		return nil, fmt.Errorf("failed to write SKILL.md: %w", err)
 	}
 

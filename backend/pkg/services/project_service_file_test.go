@@ -138,3 +138,83 @@ func TestReadFileContent_NonExistentFile(t *testing.T) {
 		t.Error("Expected error when reading non-existent file, got nil")
 	}
 }
+
+
+func TestGetProjectStructureAndGrepSearchFunctional(t *testing.T) {
+	testHome := t.TempDir()
+	t.Setenv("HOME", testHome)
+	t.Setenv("APPDATA", testHome)
+	t.Setenv("LOCALAPPDATA", testHome)
+	t.Setenv("XDG_CONFIG_HOME", testHome)
+	t.Setenv("CODETEXTOR_APP_DATA", testHome)
+
+	projRoot := t.TempDir()
+	subDir := filepath.Join(projRoot, "pkg")
+	if err := os.MkdirAll(subDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projRoot, "main.go"), []byte("package main\nfunc Hello() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "util.go"), []byte("package pkg\nfunc HelperValue() int { return 42 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	service, err := NewProjectService(context.Background())
+	if err != nil {
+		t.Fatalf("NewProjectService failed: %v", err)
+	}
+	defer service.Close()
+
+	project, err := service.CreateProject(CreateProjectRequest{
+		Name:     "Functional Proj",
+		RootPath: projRoot,
+	})
+	if err != nil {
+		t.Fatalf("CreateProject failed: %v", err)
+	}
+
+	// Normal GetProjectStructure on root and subPath
+	entries, err := service.GetProjectStructure(project.ID, "", 2)
+	if err != nil {
+		t.Fatalf("GetProjectStructure(root) failed: %v", err)
+	}
+	if len(entries) < 2 {
+		t.Fatalf("expected at least 2 entries in root, got %d", len(entries))
+	}
+
+	subEntries, err := service.GetProjectStructure(project.ID, "pkg", 1)
+	if err != nil {
+		t.Fatalf("GetProjectStructure(pkg) failed: %v", err)
+	}
+	if len(subEntries) != 1 || filepath.Base(subEntries[0].RelativePath) != "util.go" {
+		t.Fatalf("unexpected subEntries: %+v", subEntries)
+	}
+
+	// Traversal in GetProjectStructure is rejected
+	if _, err := service.GetProjectStructure(project.ID, "..", 1); err == nil {
+		t.Fatal("expected GetProjectStructure('..') to fail")
+	}
+
+	// Normal GrepSearch (literal + regex) on valid subPath
+	grepRes, err := service.GrepSearch(project.ID, "HelperValue", false, "pkg", 20)
+	if err != nil {
+		t.Fatalf("GrepSearch(literal) failed: %v", err)
+	}
+	if grepRes.TotalMatches != 1 {
+		t.Fatalf("TotalMatches = %d, want 1", grepRes.TotalMatches)
+	}
+
+	regexRes, err := service.GrepSearch(project.ID, `func\s+Hello`, true, "", 20)
+	if err != nil {
+		t.Fatalf("GrepSearch(regex) failed: %v", err)
+	}
+	if regexRes.TotalMatches != 1 {
+		t.Fatalf("regex TotalMatches = %d, want 1", regexRes.TotalMatches)
+	}
+
+	// Traversal in GrepSearch is rejected
+	if _, err := service.GrepSearch(project.ID, "Hello", false, "..", 20); err == nil {
+		t.Fatal("expected GrepSearch with subPath '..' to fail")
+	}
+}

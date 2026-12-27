@@ -23,10 +23,10 @@ const loadTools = async () => {
 };
 
 onMounted(async () => {
-  await loadTools();
   toolsUnsubscribe = onBackendEvent('mcp:tools', (payload: MCPTool[]) => {
     tools.value = payload ?? [];
   });
+  await loadTools();
 });
 
 onUnmounted(() => {

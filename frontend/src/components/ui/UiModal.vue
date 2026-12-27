@@ -27,11 +27,13 @@ const props = withDefaults(
     description?: string;
     size?: keyof typeof sizeClasses;
     closeOnOutsideClick?: boolean;
+    preventClose?: boolean;
     class?: string;
   }>(),
   {
     size: 'md',
     closeOnOutsideClick: true,
+    preventClose: false,
   }
 );
 
@@ -49,6 +51,7 @@ const contentClasses = computed(() =>
 );
 
 function handleOpenChange(next: boolean) {
+  if (!next && props.preventClose) return;
   emit('update:open', next);
   if (!next) emit('close');
 }
@@ -62,7 +65,8 @@ function handleOpenChange(next: boolean) {
       />
       <DialogContent
         :class="contentClasses"
-        @pointer-down-outside="(e) => !closeOnOutsideClick && e.preventDefault()"
+        @pointer-down-outside="(e) => (!closeOnOutsideClick || preventClose) && e.preventDefault()"
+        @escape-key-down="(e) => preventClose && e.preventDefault()"
       >
         <div class="flex items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
           <div class="min-w-0">
@@ -85,7 +89,8 @@ function handleOpenChange(next: boolean) {
 
           <DialogClose
             aria-label="Close dialog"
-            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary cursor-pointer"
+            :disabled="preventClose"
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 cursor-pointer"
           >
             <X class="h-4 w-4" aria-hidden="true" />
           </DialogClose>

@@ -11,3 +11,20 @@ ti.exe
 /CodeTextor.exe
 *.syso
 .task
+
+# Secrets, keys, local databases, and generated local MCP configs
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+.mcp.json
+.cursor/mcp.json
+.codex/config.toml

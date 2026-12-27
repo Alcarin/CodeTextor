@@ -47,26 +47,32 @@ const normalizeConfig = (cfg: MCPServerConfigDTO): MCPServerConfig => ({
   maxConnections: cfg.maxConnections,
 });
 
+let isUnmounted = false;
+
 onMounted(async () => {
+  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
+    status.value = { ...status.value, ...payload, lastError: payload.lastError };
+  });
+
   try {
-    config.value = normalizeConfig(await backend.getMCPConfig());
+    const cfg = normalizeConfig(await backend.getMCPConfig());
+    if (!isUnmounted) config.value = cfg;
   } catch (error) {
     console.error('Failed to load MCP config:', error);
   }
 
   try {
     const next = await backend.getMCPStatus();
-    status.value = { ...status.value, ...next, lastError: next.lastError };
+    if (!isUnmounted) {
+      status.value = { ...status.value, ...next, lastError: next.lastError };
+    }
   } catch (error) {
     console.error('Failed to load MCP status:', error);
   }
-
-  statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
-    status.value = { ...status.value, ...payload, lastError: payload.lastError };
-  });
 });
 
 onUnmounted(() => {
+  isUnmounted = true;
   statusUnsubscribe?.();
 });
 </script>

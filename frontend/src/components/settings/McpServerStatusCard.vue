@@ -60,10 +60,10 @@ const formatUptime = (seconds: number): string => {
 };
 
 onMounted(async () => {
-  await updateStatus();
   statusUnsubscribe = onBackendEvent('mcp:status', (payload: MCPServerStatus) => {
     status.value = { ...status.value, ...payload, lastError: payload.lastError };
   });
+  await updateStatus();
 });
 
 onUnmounted(() => {

@@ -41,6 +41,7 @@ func newBoundedBuffer(maxBytes int) *boundedBuffer {
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
+	origLen := len(p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.buf.Len()+len(p) > b.max {
@@ -54,7 +55,10 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 			p = p[len(p)-b.max:]
 		}
 	}
-	return b.buf.Write(p)
+	if _, err := b.buf.Write(p); err != nil {
+		return 0, err
+	}
+	return origLen, nil
 }
 
 func (b *boundedBuffer) String() string {
@@ -249,6 +253,9 @@ func (p *llamaServerProcess) Close() error {
 			if err := p.job.Close(); err != nil {
 				closeErr = err
 			}
+		}
+		if p.httpClient != nil {
+			p.httpClient.CloseIdleConnections()
 		}
 		select {
 		case <-p.exitCh:

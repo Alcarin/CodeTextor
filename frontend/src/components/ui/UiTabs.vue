@@ -36,7 +36,7 @@ const emit = defineEmits<{
         :key="tab.value"
         :value="tab.value"
         :disabled="tab.disabled"
-        class="inline-flex items-center gap-1.5 rounded-xs px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors cursor-pointer hover:text-text-primary data-[state=active]:bg-surface-elevated data-[state=active]:text-text-primary data-[state=active]:shadow-sm disabled:pointer-events-none disabled:opacity-50"
+        class="inline-flex items-center gap-1.5 rounded-xs px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors cursor-pointer hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent data-[state=active]:bg-surface-elevated data-[state=active]:text-text-primary data-[state=active]:shadow-sm disabled:pointer-events-none disabled:opacity-50"
       >
         <span>{{ tab.label }}</span>
         <span

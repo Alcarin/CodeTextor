@@ -217,6 +217,8 @@ export function useOutlineView() {
     }
   };
 
+  let isUnmounted = false;
+
   watch(
     () => currentProject.value?.id,
     async (projectId) => {
@@ -256,7 +258,9 @@ export function useOutlineView() {
       await loadInitialTimestamps();
       await explorer.checkForFileTreeChanges();
       await checkForOutlineUpdates();
-      startPolling();
+      if (!isUnmounted && currentProject.value?.id === projectId) {
+        startPolling();
+      }
     },
     { immediate: true }
   );
@@ -278,6 +282,7 @@ export function useOutlineView() {
   });
 
   onUnmounted(() => {
+    isUnmounted = true;
     stopPolling();
     unsubscribeFileIndexed?.();
   });

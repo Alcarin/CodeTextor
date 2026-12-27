@@ -936,13 +936,16 @@ func roundUpBatchBucket(actualCount, maxBatch int) int {
 	for _, b := range []int{4, 8, 16, 32, 64} {
 		if actualCount <= b {
 			if maxBatch > 0 && b > maxBatch {
-				return maxBatch
+				if maxBatch >= actualCount {
+					return maxBatch
+				}
+				return actualCount
 			}
 			return b
 		}
 	}
 	if maxBatch > 0 && actualCount > maxBatch {
-		return maxBatch
+		return actualCount
 	}
 	return actualCount
 }

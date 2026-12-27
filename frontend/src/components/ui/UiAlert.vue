@@ -64,7 +64,7 @@ const classes = computed(() => cn(alertVariants({ variant: props.variant }), pro
       v-if="dismissible"
       type="button"
       aria-label="Dismiss"
-      class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-xs opacity-75 transition-opacity hover:opacity-100 cursor-pointer"
+      class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-xs opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent cursor-pointer"
       @click="emit('dismiss')"
     >
       <X class="h-3.5 w-3.5" aria-hidden="true" />

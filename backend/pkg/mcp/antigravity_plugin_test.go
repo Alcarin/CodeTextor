@@ -62,7 +62,7 @@ func TestInstallAntigravityPlugin(t *testing.T) {
 	if !res.IsLocal {
 		t.Fatalf("expected IsLocal=true for 127.0.0.1")
 	}
-	if res.ServerURL != "http://127.0.0.1:3031/mcp/my_Project! 1" {
+	if res.ServerURL != "http://127.0.0.1:3031/mcp/my_Project%21%201" {
 		t.Fatalf("unexpected serverURL: %q", res.ServerURL)
 	}
 	if len(res.Files) != 6 {

@@ -32,7 +32,6 @@ func NewManager(eventEmitter func(string, interface{})) *Manager {
 // This method ensures that only one indexer runs per project at a time.
 func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePreview, vectorStore *store.VectorStore, clientProvider ClientProvider, hooks *WorkloadHooks, onComplete func(models.IndexingStatus), onInitialScanComplete func(), onFileIndexed func(string)) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	// If an indexer is already running, check if it's already busy with the same work
 	if existingIndexer, exists := m.projectIndexers[project.ID]; exists {
@@ -41,16 +40,31 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		// Only stop if we specifically want to re-index (which is handled by StopIndexer calls before StartIndexer in ReindexProject).
 		status := existingIndexer.GetProgress().Status
 		if status == models.IndexingStatusPaused {
+			m.mu.Unlock()
 			existingIndexer.Resume()
 			return nil
 		}
 		if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusIdle {
+			m.mu.Unlock()
 			return nil
 		}
-		// Otherwise, stop it normally (e.g. if it's in Error or somehow stuck)
-		existingIndexer.Stop()
+		// Otherwise, stop it and wait for its goroutine to exit before starting a replacement
+		// on the same vectorStore.
+		existingDone := m.projectDone[project.ID]
 		delete(m.projectIndexers, project.ID)
+		delete(m.projectDone, project.ID)
+		m.mu.Unlock()
+
+		stopIndexerAndWait(project.ID, existingIndexer, existingDone)
+
+		m.mu.Lock()
+		// Re-check if another caller started an indexer while we waited.
+		if _, raced := m.projectIndexers[project.ID]; raced {
+			m.mu.Unlock()
+			return nil
+		}
 	}
+	defer m.mu.Unlock()
 
 	// Create and register the new indexer
 	newIndexer, err := NewIndexer(project, vectorStore, clientProvider, m.eventEmitter)
@@ -70,7 +84,7 @@ func (m *Manager) StartIndexer(project *models.Project, files []*models.FilePrev
 		defer close(done)
 		newIndexer.Run(files)
 		if onComplete != nil {
-			onComplete(newIndexer.progress.Status)
+			onComplete(newIndexer.GetProgress().Status)
 		}
 
 		// Clean up when done
@@ -104,6 +118,10 @@ func (m *Manager) StopIndexer(projectID string) {
 		return
 	}
 
+	stopIndexerAndWait(projectID, indexer, done)
+}
+
+func stopIndexerAndWait(projectID string, indexer *Indexer, done chan struct{}) {
 	indexer.Stop()
 	if done != nil {
 		select {

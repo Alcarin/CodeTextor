@@ -89,36 +89,36 @@ const formatTimestamp = (timestamp: number) =>
       <table class="w-full border-collapse text-left text-xs">
         <thead>
           <tr class="border-b border-border-subtle bg-surface-sidebar/60 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-            <th class="cursor-pointer px-3 py-2.5 select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'path')">
-              <span class="inline-flex items-center gap-1">
+            <th :aria-sort="sortKey === 'path' ? (sortOrder === 1 ? 'ascending' : 'descending') : 'none'" class="px-3 py-2.5 select-none @[820px]:px-4">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" @click="emit('sort', 'path')">
                 File Path
-                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'path'" class="h-3 w-3" />
-              </span>
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'path'" class="h-3 w-3" aria-hidden="true" />
+              </button>
             </th>
             <th class="hidden px-3 py-2.5 @[640px]:table-cell @[820px]:px-4">Languages</th>
-            <th class="cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'symbols')">
-              <span class="inline-flex items-center gap-1">
+            <th :aria-sort="sortKey === 'symbols' ? (sortOrder === 1 ? 'ascending' : 'descending') : 'none'" class="px-3 py-2.5 text-right select-none @[820px]:px-4">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" @click="emit('sort', 'symbols')">
                 Symbols
-                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'symbols'" class="h-3 w-3" />
-              </span>
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'symbols'" class="h-3 w-3" aria-hidden="true" />
+              </button>
             </th>
-            <th class="cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'lines')">
-              <span class="inline-flex items-center gap-1">
+            <th :aria-sort="sortKey === 'lines' ? (sortOrder === 1 ? 'ascending' : 'descending') : 'none'" class="px-3 py-2.5 text-right select-none @[820px]:px-4">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" @click="emit('sort', 'lines')">
                 Lines
-                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lines'" class="h-3 w-3" />
-              </span>
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lines'" class="h-3 w-3" aria-hidden="true" />
+              </button>
             </th>
-            <th class="hidden cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[780px]:table-cell @[820px]:px-4" @click="emit('sort', 'size')">
-              <span class="inline-flex items-center gap-1">
+            <th :aria-sort="sortKey === 'size' ? (sortOrder === 1 ? 'ascending' : 'descending') : 'none'" class="hidden px-3 py-2.5 text-right select-none @[780px]:table-cell @[820px]:px-4">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" @click="emit('sort', 'size')">
                 Size
-                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'size'" class="h-3 w-3" />
-              </span>
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'size'" class="h-3 w-3" aria-hidden="true" />
+              </button>
             </th>
-            <th class="hidden cursor-pointer px-3 py-2.5 select-none hover:text-text-primary @[920px]:table-cell @[820px]:px-4" @click="emit('sort', 'lastModified')">
-              <span class="inline-flex items-center gap-1">
+            <th :aria-sort="sortKey === 'lastModified' ? (sortOrder === 1 ? 'ascending' : 'descending') : 'none'" class="hidden px-3 py-2.5 select-none @[920px]:table-cell @[820px]:px-4">
+              <button type="button" class="inline-flex cursor-pointer items-center gap-1 uppercase tracking-wider hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" @click="emit('sort', 'lastModified')">
                 Last Modified
-                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lastModified'" class="h-3 w-3" />
-              </span>
+                <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lastModified'" class="h-3 w-3" aria-hidden="true" />
+              </button>
             </th>
             <th class="px-3 py-2.5 text-right @[820px]:px-4">Inspect</th>
           </tr>

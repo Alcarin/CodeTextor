@@ -58,4 +58,17 @@ describe('OutlineTreeNode.vue', () => {
     expect(childrenContainer.exists()).toBe(true);
     expect(childrenContainer.text()).toContain('myMethod');
   });
+
+  it('supports keyboard selection via Enter and Space', async () => {
+    const wrapper = mount(OutlineTreeNode, {
+      props: { node, level: 0, expanded: false, filePath: 'src/app.ts' },
+    });
+
+    const item = wrapper.find('[role="treeitem"]');
+    expect(item.exists()).toBe(true);
+    await item.trigger('keydown.enter');
+    await item.trigger('keydown.space');
+    expect(wrapper.emitted('click')).toHaveLength(2);
+    expect(wrapper.emitted('click')![0]).toEqual(['src/app.ts', node]);
+  });
 });

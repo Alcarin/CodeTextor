@@ -10,6 +10,7 @@ import (
 	"CodeTextor/backend/pkg/models"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,35 +45,50 @@ func (m *Manager) InstallProjectMCPConfig(project *models.Project, client string
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	serverURL := fmt.Sprintf("%s://%s:%d/mcp/%s", protocol, host, cfg.Port, project.ID)
+	serverURL := fmt.Sprintf("%s://%s:%d/mcp/%s", protocol, host, cfg.Port, url.PathEscape(project.ID))
 	serverName := "codetextor-" + sanitizePluginSlug(project.ID)
 
 	var relPath string
 	switch strings.ToLower(strings.TrimSpace(client)) {
 	case "claude":
 		relPath = ".mcp.json"
-		err = mergeJSONServerConfig(filepath.Join(rootPath, relPath), "mcpServers", serverName, map[string]any{
-			"type": "http",
-			"url":  serverURL,
-		})
+		target := filepath.Join(rootPath, relPath)
+		if err = ensureSafeWorkspaceTarget(rootPath, target); err == nil {
+			err = mergeJSONServerConfig(target, "mcpServers", serverName, map[string]any{
+				"type": "http",
+				"url":  serverURL,
+			})
+		}
 	case "gemini":
 		relPath = filepath.ToSlash(filepath.Join(".gemini", "settings.json"))
-		err = mergeJSONServerConfig(filepath.Join(rootPath, ".gemini", "settings.json"), "mcpServers", serverName, map[string]any{
-			"httpUrl": serverURL,
-		})
+		target := filepath.Join(rootPath, ".gemini", "settings.json")
+		if err = ensureSafeWorkspaceTarget(rootPath, target); err == nil {
+			err = mergeJSONServerConfig(target, "mcpServers", serverName, map[string]any{
+				"httpUrl": serverURL,
+			})
+		}
 	case "cursor":
 		relPath = filepath.ToSlash(filepath.Join(".cursor", "mcp.json"))
-		err = mergeJSONServerConfig(filepath.Join(rootPath, ".cursor", "mcp.json"), "mcpServers", serverName, map[string]any{
-			"url": serverURL,
-		})
+		target := filepath.Join(rootPath, ".cursor", "mcp.json")
+		if err = ensureSafeWorkspaceTarget(rootPath, target); err == nil {
+			err = mergeJSONServerConfig(target, "mcpServers", serverName, map[string]any{
+				"url": serverURL,
+			})
+		}
 	case "vscode":
 		relPath = filepath.ToSlash(filepath.Join(".vscode", "mcp.json"))
-		err = mergeJSONServerConfig(filepath.Join(rootPath, ".vscode", "mcp.json"), "servers", serverName, map[string]any{
-			"url": serverURL,
-		})
+		target := filepath.Join(rootPath, ".vscode", "mcp.json")
+		if err = ensureSafeWorkspaceTarget(rootPath, target); err == nil {
+			err = mergeJSONServerConfig(target, "servers", serverName, map[string]any{
+				"url": serverURL,
+			})
+		}
 	case "codex":
 		relPath = filepath.ToSlash(filepath.Join(".codex", "config.toml"))
-		err = upsertCodexTOMLServer(filepath.Join(rootPath, ".codex", "config.toml"), serverName, serverURL)
+		target := filepath.Join(rootPath, ".codex", "config.toml")
+		if err = ensureSafeWorkspaceTarget(rootPath, target); err == nil {
+			err = upsertCodexTOMLServer(target, serverName, serverURL)
+		}
 	default:
 		return nil, fmt.Errorf("unsupported MCP target client: %s", client)
 	}
@@ -122,7 +138,7 @@ func mergeJSONServerConfig(filePath, rootKey, serverName string, entry map[strin
 	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
 		return fmt.Errorf("failed to create directory for %s: %w", filePath, err)
 	}
-	if err := os.WriteFile(filePath, out, 0o644); err != nil {
+	if err := writeFileAtomic(filePath, out, 0o644); err != nil {
 		return fmt.Errorf("failed to write %s: %w", filePath, err)
 	}
 	return nil
@@ -179,7 +195,7 @@ func upsertCodexTOMLServer(filePath, serverName, serverURL string) error {
 	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
 		return fmt.Errorf("failed to create directory for %s: %w", filePath, err)
 	}
-	if err := os.WriteFile(filePath, []byte(updated), 0o644); err != nil {
+	if err := writeFileAtomic(filePath, []byte(updated), 0o644); err != nil {
 		return fmt.Errorf("failed to write %s: %w", filePath, err)
 	}
 	return nil

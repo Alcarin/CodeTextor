@@ -30,7 +30,8 @@ describe('Overlay & Feedback UI Primitives', () => {
 
   it('UiModal renders dialog content when open', async () => {
     const wrapper = mount(UiModal, {
-      props: { open: true, title: 'Edit Project', eyebrow: 'Settings' },
+      attachTo: document.body,
+      props: { open: true, title: 'Edit Project', eyebrow: 'Settings', description: 'Configure project details' },
       slots: { default: '<p>Modal body</p>', footer: '<button>Done</button>' },
       global: {
         stubs: {
@@ -48,9 +49,11 @@ describe('Overlay & Feedback UI Primitives', () => {
 
   it('UiConfirmDialog emits confirm and cancel events', async () => {
     const wrapper = mount(UiConfirmDialog, {
+      attachTo: document.body,
       props: {
         open: true,
         title: 'Delete project?',
+        description: 'This action cannot be undone.',
         confirmLabel: 'Delete',
         cancelLabel: 'Keep',
       },
@@ -73,6 +76,58 @@ describe('Overlay & Feedback UI Primitives', () => {
 
     await keepBtn!.trigger('click');
     expect(wrapper.emitted('cancel')).toHaveLength(1);
+
+    wrapper.unmount();
+    await flushPromises();
+  });
+
+  it('UiConfirmDialog prevents dismissal while loading is true', async () => {
+    const wrapper = mount(UiConfirmDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        title: 'Deleting project...',
+        description: 'Please wait.',
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+        loading: true,
+      },
+      global: {
+        stubs: {
+          Teleport: { template: '<div><slot /></div>' },
+        },
+      },
+    });
+
+    await flushPromises();
+
+    const closeBtn = wrapper.find('button[aria-label="Close dialog"]');
+    expect(closeBtn.attributes('disabled')).toBeDefined();
+    await closeBtn.trigger('click');
+    expect(wrapper.emitted('cancel')).toBeUndefined();
+    expect(wrapper.emitted('update:open')).toBeUndefined();
+
+    wrapper.unmount();
+    await flushPromises();
+  });
+
+  it('UiModal provides an sr-only description fallback when description is omitted', async () => {
+    const wrapper = mount(UiModal, {
+      attachTo: document.body,
+      props: { open: true, title: 'Cannot Delete Model' },
+      slots: { default: '<p>Model is in use</p>' },
+      global: {
+        stubs: {
+          Teleport: { template: '<div><slot /></div>' },
+        },
+      },
+    });
+
+    await flushPromises();
+
+    const srDesc = wrapper.find('.sr-only');
+    expect(srDesc.exists()).toBe(true);
+    expect(srDesc.text()).toBe('Cannot Delete Model');
 
     wrapper.unmount();
     await flushPromises();

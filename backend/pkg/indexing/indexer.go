@@ -350,8 +350,7 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 			// Periodically persist progress counters to DB (every 10 files)
 			processed := atomic.LoadInt32(&i.progress.ProcessedFiles)
 			if processed > 0 && processed%10 == 0 {
-				i.project.ProcessedFiles = processed
-				_ = i.vectorStore.UpdateProjectProgress(i.project.ID, i.project.ExpectedFiles, processed)
+				_ = i.vectorStore.UpdateProjectProgress(i.project.ID, totalCount, processed)
 			}
 		}
 	}()
@@ -503,7 +502,7 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 					continue
 				}
 
-				task := i.buildEmbeddingTask(file)
+				task := i.buildEmbeddingTask(file, true)
 				if task == nil {
 					atomic.AddInt32(&i.progress.ProcessedFiles, 1)
 					continue
@@ -556,8 +555,13 @@ func (i *Indexer) Run(filePreviews []*models.FilePreview) {
 	if scanElapsed.Seconds() > 0 {
 		chunksPerSec = float64(embeddedChunks) / scanElapsed.Seconds()
 	}
-	log.Printf("[%s] Initial scan complete in %s. Processed: %d files, Embedded: %d chunks (%.1f chunks/s), Errors: %v",
-		i.project.Name, scanElapsed.Round(time.Millisecond), atomic.LoadInt32(&i.progress.ProcessedFiles), embeddedChunks, chunksPerSec, i.getProgressError())
+	if errMsg := i.getProgressError(); errMsg != "" {
+		log.Printf("[%s] Initial scan complete in %s. Processed: %d files, Embedded: %d chunks (%.1f chunks/s), Errors: %v",
+			i.project.Name, scanElapsed.Round(time.Millisecond), atomic.LoadInt32(&i.progress.ProcessedFiles), embeddedChunks, chunksPerSec, errMsg)
+	} else {
+		log.Printf("[%s] Initial scan complete in %s. Processed: %d files, Embedded: %d chunks (%.1f chunks/s)",
+			i.project.Name, scanElapsed.Round(time.Millisecond), atomic.LoadInt32(&i.progress.ProcessedFiles), embeddedChunks, chunksPerSec)
+	}
 
 	if i.OnInitialScanComplete != nil {
 		i.setProgressStatus(models.IndexingStatusLinking)
@@ -708,13 +712,15 @@ func (i *Indexer) getProgressError() string {
 
 // buildEmbeddingTask prepares the CPU-side data for a file (read, parse, chunk).
 // Returns nil if the file hasn't changed or can't be processed.
-func (i *Indexer) buildEmbeddingTask(file *models.FilePreview) *embeddingTask {
+func (i *Indexer) buildEmbeddingTask(file *models.FilePreview, useMtimeFastPath bool) *embeddingTask {
 	i.setProgressCurrentFile(file.RelativePath)
 
-	// Fast path: skip disk read and SHA-256 hashing when the file's modification
-	// timestamp matches the last indexed snapshot.
+	// Fast path (initial bulk scan only): skip disk read and SHA-256 hashing when
+	// the file's 1-second modification timestamp matches the last indexed snapshot.
+	// Watcher updates always verify the content hash so rapid edits within the same
+	// second are never dropped.
 	existingFile, err := i.vectorStore.GetFile(file.RelativePath)
-	if err == nil && existingFile != nil && existingFile.LastModified == file.LastModified {
+	if useMtimeFastPath && err == nil && existingFile != nil && existingFile.LastModified == file.LastModified {
 		return nil // Don't increment here, let Run handle it
 	}
 
@@ -927,21 +933,27 @@ func (i *Indexer) waitIfPaused() bool {
 
 // Pause suspends the active indexing pipeline until Resume or Stop is called.
 func (i *Indexer) Pause() bool {
-	status := i.GetProgress().Status
-	if status != models.IndexingStatusIndexing && status != models.IndexingStatusLinking {
-		return false
-	}
 	i.pauseMu.Lock()
 	if i.paused {
 		i.pauseMu.Unlock()
 		return true
 	}
+	i.progressMu.Lock()
+	status := i.progress.Status
+	if status != models.IndexingStatusIndexing && status != models.IndexingStatusLinking {
+		i.progressMu.Unlock()
+		i.pauseMu.Unlock()
+		return false
+	}
+	i.progress.Status = models.IndexingStatusPaused
+	i.progressMu.Unlock()
+
 	i.paused = true
 	i.prePauseStatus = status
 	i.pauseResume = make(chan struct{})
 	i.pauseMu.Unlock()
 
-	i.setProgressStatus(models.IndexingStatusPaused)
+	i.emitStatusUpdate()
 	return true
 }
 
@@ -959,12 +971,16 @@ func (i *Indexer) Resume() bool {
 	i.paused = false
 	ch := i.pauseResume
 	i.pauseResume = nil
+
+	i.progressMu.Lock()
+	i.progress.Status = restoreStatus
+	i.progressMu.Unlock()
 	i.pauseMu.Unlock()
 
 	if ch != nil {
 		close(ch)
 	}
-	i.setProgressStatus(restoreStatus)
+	i.emitStatusUpdate()
 	return true
 }
 
@@ -973,24 +989,35 @@ func (i *Indexer) Stop() {
 	// when unblocked below.
 	i.cancel()
 
+	var ch chan struct{}
+	statusChanged := false
 	i.pauseMu.Lock()
 	if i.paused {
 		i.paused = false
-		if i.pauseResume != nil {
-			close(i.pauseResume)
-			i.pauseResume = nil
-		}
+		ch = i.pauseResume
+		i.pauseResume = nil
 	}
+	i.progressMu.Lock()
+	status := i.progress.Status
+	if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusPaused {
+		i.progress.Status = models.IndexingStatusIdle
+		statusChanged = true
+	}
+	i.progressMu.Unlock()
 	i.pauseMu.Unlock()
+
+	if ch != nil {
+		close(ch)
+	}
 
 	i.debounceMu.Lock()
 	for _, timer := range i.debounceTimers { timer.Stop() }
 	i.debounceTimers = make(map[string]*time.Timer)
 	i.debounceMu.Unlock()
 	if i.watcher != nil { i.watcher.Close() }
-	status := i.GetProgress().Status
-	if status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusPaused {
-		i.setProgressStatus(models.IndexingStatusIdle)
+
+	if statusChanged {
+		i.emitStatusUpdate()
 	}
 }
 
@@ -1078,7 +1105,7 @@ func (i *Indexer) updateFileIndex(filePath string) {
 		LastModified: info.ModTime().Unix(),
 	}
 	
-	task := i.buildEmbeddingTask(preview)
+	task := i.buildEmbeddingTask(preview, false)
 	if task != nil {
 		if task.isNewFile {
 			atomic.AddInt32(&i.progress.TotalFiles, 1)

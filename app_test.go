@@ -33,6 +33,8 @@ type MockProjectServiceAPI struct {
 	GetOutlineTimestampsFunc     func(projectID string) (map[string]int64, error)
 	ReadFileContentFunc          func(projectID, relativePath string) (string, error)
 	StartIndexingFunc            func(projectID string) error
+	PauseIndexingFunc            func(projectID string) error
+	ResumeIndexingFunc           func(projectID string) error
 	ResetProjectIndexFunc        func(projectID string) error
 	ReindexProjectFunc           func(projectID string) error
 	StopIndexingFunc             func(projectID string) error
@@ -184,6 +186,20 @@ func (m *MockProjectServiceAPI) ReadFileContent(projectID, relativePath string) 
 func (m *MockProjectServiceAPI) StartIndexing(projectID string) error {
 	if m.StartIndexingFunc != nil {
 		return m.StartIndexingFunc(projectID)
+	}
+	return nil
+}
+
+func (m *MockProjectServiceAPI) PauseIndexing(projectID string) error {
+	if m.PauseIndexingFunc != nil {
+		return m.PauseIndexingFunc(projectID)
+	}
+	return nil
+}
+
+func (m *MockProjectServiceAPI) ResumeIndexing(projectID string) error {
+	if m.ResumeIndexingFunc != nil {
+		return m.ResumeIndexingFunc(projectID)
 	}
 	return nil
 }

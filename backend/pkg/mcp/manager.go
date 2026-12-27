@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -49,7 +50,7 @@ type Manager struct {
 	configMu sync.RWMutex
 
 	server   *sdkmcp.Server
-	handler  *sdkmcp.StreamableHTTPHandler
+	handler  http.Handler
 	httpSrv  *http.Server
 	listener net.Listener
 
@@ -113,9 +114,12 @@ func NewManager(projectService services.ProjectServiceAPI, emitter func(string, 
 // Close stops the server and releases resources.
 func (m *Manager) Close() error {
 	_ = m.Stop(context.Background())
-	if cancel := m.statusTickerCancel; cancel != nil {
+	m.configMu.Lock()
+	cancel := m.statusTickerCancel
+	m.statusTickerCancel = nil
+	m.configMu.Unlock()
+	if cancel != nil {
 		cancel()
-		m.statusTickerCancel = nil
 	}
 	if m.configStore != nil {
 		return m.configStore.Close()
@@ -146,6 +150,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		m.lastError.Store(err.Error())
+		m.configMu.Unlock()
 		return err
 	}
 	if m.config.MaxConnections > 0 {
@@ -161,7 +166,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		ConnState:         m.handleConnState,
 	}
 
-	_, cancel := context.WithCancel(context.Background())
+	serverCtx, cancel := context.WithCancel(context.Background())
 	m.serverCancel = cancel
 	m.running = true
 	m.startTime = time.Now()
@@ -185,10 +190,13 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.emitStatus()
 	}()
 
-	// Allow context cancellation to stop the server.
+	// Allow context cancellation to stop the server without leaking goroutines on Stop().
 	go func() {
-		<-ctx.Done()
-		m.Stop(context.Background())
+		select {
+		case <-ctx.Done():
+			m.Stop(context.Background())
+		case <-serverCtx.Done():
+		}
 	}()
 
 	m.emitStatus()
@@ -326,7 +334,9 @@ func (m *Manager) ToggleTool(name string) error {
 	}
 
 	state.enabled = !state.enabled
-	m.disabledTools[name] = !state.enabled
+	enabled := state.enabled
+	register := state.register
+	m.disabledTools[name] = !enabled
 	if err := m.persistDisabledTools(); err != nil {
 		m.toolsMu.Unlock()
 		return err
@@ -336,11 +346,20 @@ func (m *Manager) ToggleTool(name string) error {
 	m.configMu.Lock()
 	if m.server != nil {
 		m.server.RemoveTools(name)
-		if state.enabled {
-			state.register(m.server, "")
+		if enabled && register != nil {
+			register(m.server, "")
 		}
 	}
 	m.configMu.Unlock()
+
+	m.serverCache.Lock()
+	for projectID, srv := range m.boundServers {
+		srv.RemoveTools(name)
+		if enabled && register != nil {
+			register(srv, projectID)
+		}
+	}
+	m.serverCache.Unlock()
 
 	m.emitTools()
 	return nil
@@ -348,12 +367,94 @@ func (m *Manager) ToggleTool(name string) error {
 
 func (m *Manager) buildServerLocked() error {
 	m.server = m.buildServer("")
+	m.serverCache.Lock()
 	m.boundServers = make(map[string]*sdkmcp.Server)
-	m.handler = sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
+	m.serverCache.Unlock()
+	mcpHandler := sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
 		projectID := extractProjectIDFromPath(r.URL.Path)
 		return m.getServerForProject(projectID)
 	}, nil)
+	m.handler = m.protectLocalMCPHandler(mcpHandler, m.config.Host)
 	return nil
+}
+
+// isLoopbackHost returns true strictly for loopback addresses/hostnames
+// (localhost, *.localhost, 127.0.0.0/8, ::1). Unlike IsLocalHost, it rejects
+// mDNS *.local LAN domains and unspecified 0.0.0.0 / :: addresses.
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimPrefix(h, "[")
+	h = strings.TrimSuffix(h, "]")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// isPathWithinBase checks that target resolves inside base (or equals base).
+func isPathWithinBase(base, target string) bool {
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return false
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absBase, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+// protectLocalMCPHandler enforces Origin/Host validation (mitigating cross-origin
+// browser attacks and DNS rebinding) and caps HTTP request body size.
+func (m *Manager) protectLocalMCPHandler(next http.Handler, configuredHost string) http.Handler {
+	loopbackBind := isLoopbackHost(configuredHost)
+	const maxMCPRequestBodyBytes = 2 << 20 // 2 MiB
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+			originHost := u.Hostname()
+			allowedOrigin := isLoopbackHost(originHost)
+			if !allowedOrigin && !loopbackBind {
+				reqHost := r.Host
+				if h, _, err := net.SplitHostPort(reqHost); err == nil {
+					reqHost = h
+				}
+				reqHost = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(reqHost), "]"), "[")
+				if reqHost != "" && strings.EqualFold(originHost, reqHost) {
+					allowedOrigin = true
+				}
+			}
+			if !allowedOrigin {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+		}
+		if loopbackBind && r.Host != "" {
+			reqHost := r.Host
+			if h, _, err := net.SplitHostPort(reqHost); err == nil {
+				reqHost = h
+			}
+			if !isLoopbackHost(reqHost) {
+				http.Error(w, "forbidden host", http.StatusForbidden)
+				return
+			}
+		}
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxMCPRequestBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func extractProjectIDFromPath(path string) string {
@@ -374,7 +475,10 @@ func extractProjectIDFromPath(path string) string {
 func (m *Manager) getServerForProject(projectID string) *sdkmcp.Server {
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return m.server
+		m.configMu.RLock()
+		srv := m.server
+		m.configMu.RUnlock()
+		return srv
 	}
 
 	m.serverCache.Lock()
@@ -382,6 +486,12 @@ func (m *Manager) getServerForProject(projectID string) *sdkmcp.Server {
 
 	if srv, ok := m.boundServers[projectID]; ok {
 		return srv
+	}
+
+	if m.projectService != nil {
+		if exists, err := m.projectService.ProjectExists(projectID); err == nil && !exists {
+			return nil
+		}
 	}
 
 	srv := m.buildServer(projectID)
@@ -684,7 +794,11 @@ func (m *Manager) handleGetRecentChanges(boundProjectID string) sdkmcp.ToolHandl
 			return nil, nil, err
 		}
 
-		res, err := m.projectService.GetRecentChanges(projectID, input.Limit)
+		limit := input.Limit
+		if limit > 200 {
+			limit = 200
+		}
+		res, err := m.projectService.GetRecentChanges(projectID, limit)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -700,19 +814,33 @@ func (m *Manager) handleGrepSearch(boundProjectID string) sdkmcp.ToolHandlerFor[
 			return nil, nil, err
 		}
 
+		if len(input.Query) > 512 {
+			return nil, nil, fmt.Errorf("query exceeds maximum length of 512 characters")
+		}
+		limit := input.Limit
+		if limit > 500 {
+			limit = 500
+		}
+
 		project, err := m.projectService.GetProject(projectID)
 		if err != nil {
 			return nil, nil, err
 		}
+		if project == nil {
+			return nil, nil, fmt.Errorf("project %q not found", projectID)
+		}
 
 		if input.Path != "" {
 			absPath := filepath.Join(project.Config.RootPath, input.Path)
+			if !isPathWithinBase(project.Config.RootPath, absPath) {
+				return nil, nil, fmt.Errorf("invalid path %q: must be within project root", input.Path)
+			}
 			if _, err := os.Stat(absPath); err != nil {
-				return nil, nil, fmt.Errorf("the provided path '%s' does not exist in the project root '%s'. Please provide a valid relative path, or leave 'path' empty to search the whole project", input.Path, project.Config.RootPath)
+				return nil, nil, fmt.Errorf("the provided path %q does not exist in the project root. Please provide a valid relative path, or leave 'path' empty to search the whole project", input.Path)
 			}
 		}
 
-		res, err := m.projectService.GrepSearch(projectID, input.Query, input.IsRegex, input.Path, input.Limit)
+		res, err := m.projectService.GrepSearch(projectID, input.Query, input.IsRegex, input.Path, limit)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -761,8 +889,10 @@ func (m *Manager) handleGetCallGraph(boundProjectID string) sdkmcp.ToolHandlerFo
 		if input.Direction == "" {
 			input.Direction = "outgoing"
 		}
-		if input.Depth == 0 {
+		if input.Depth <= 0 {
 			input.Depth = 1
+		} else if input.Depth > 5 {
+			input.Depth = 5
 		}
 
 		res, err := m.projectService.GetCallGraph(projectID, input.NodeID, input.SymbolName, input.Path, input.Direction, input.Depth)
@@ -771,11 +901,14 @@ func (m *Manager) handleGetCallGraph(boundProjectID string) sdkmcp.ToolHandlerFo
 		}
 
 		// Convert to map to bypass jsonschema recursive struct limitations in MCP SDK
-		importJson := true // Ensure json package imported, will use encode/json
-		_ = importJson
 		var out map[string]interface{}
-		b, _ := json.Marshal(res)
-		json.Unmarshal(b, &out)
+		b, err := json.Marshal(res)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to marshal call graph: %w", err)
+		}
+		if err := json.Unmarshal(b, &out); err != nil {
+			return nil, nil, fmt.Errorf("failed to decode call graph: %w", err)
+		}
 
 		return nil, out, nil
 	}
@@ -1065,23 +1198,37 @@ func (m *Manager) handleListFiles(boundProjectID string) sdkmcp.ToolHandlerFor[l
 		if err != nil {
 			return nil, listFileOutput{}, err
 		}
+		if project == nil {
+			return nil, listFileOutput{}, fmt.Errorf("project %q not found", projectID)
+		}
 
 		if input.Path != "" {
 			absPath := filepath.Join(project.Config.RootPath, input.Path)
+			if !isPathWithinBase(project.Config.RootPath, absPath) {
+				return nil, listFileOutput{}, fmt.Errorf("invalid path %q: must be within project root", input.Path)
+			}
 			if _, err := os.Stat(absPath); err != nil {
-				return nil, listFileOutput{}, fmt.Errorf("the provided path '%s' does not exist in the project root '%s'. Please provide a valid relative path, or leave 'path' empty to list the whole project", input.Path, project.Config.RootPath)
+				return nil, listFileOutput{}, fmt.Errorf("the provided path %q does not exist in the project root. Please provide a valid relative path, or leave 'path' empty to list the whole project", input.Path)
 			}
 		}
 
 		// Default depth to 1 if not specified, 0 means unlimited
 		effectiveDepth := 1
 		if input.Depth != nil {
+			if *input.Depth < 0 {
+				return nil, listFileOutput{}, fmt.Errorf("depth must be >= 0")
+			}
 			effectiveDepth = *input.Depth
 		}
 		
 		previews, err := m.projectService.GetProjectStructure(projectID, input.Path, effectiveDepth)
 		if err != nil {
 			return nil, listFileOutput{}, err
+		}
+
+		const maxListEntries = 2000
+		if len(previews) > maxListEntries {
+			previews = previews[:maxListEntries]
 		}
 
 		files := [][]any{{"Name", "Lang", "Size", "Lines", "Sym"}}
@@ -1337,6 +1484,9 @@ func (m *Manager) handleNodeSource(boundProjectID string) sdkmcp.ToolHandlerFor[
 		if len(input.ID) == 0 {
 			return nil, nodeSourceOutput{}, fmt.Errorf("id array cannot be empty")
 		}
+		if len(input.ID) > 50 {
+			return nil, nodeSourceOutput{}, fmt.Errorf("too many IDs requested (max 50)")
+		}
 
 		var results []nodeSourceResult
 		for _, id := range input.ID {
@@ -1483,11 +1633,17 @@ func (m *Manager) startStatusTicker() {
 	if m.eventEmitter == nil {
 		return
 	}
+	m.configMu.Lock()
+	if !m.running {
+		m.configMu.Unlock()
+		return
+	}
 	if m.statusTickerCancel != nil {
 		m.statusTickerCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.statusTickerCancel = cancel
+	m.configMu.Unlock()
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()

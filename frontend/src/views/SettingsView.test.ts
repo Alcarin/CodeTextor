@@ -9,7 +9,7 @@ vi.mock('../composables/useNavigation');
 const stubComponent = (name: string, testId: string) => ({
   name,
   props: ['backendFilter'],
-  template: `<div data-testid="${testId}" :data-filter="backendFilter">{{ name }}</div>`,
+  template: `<div data-testid="${testId}" :data-filter="backendFilter">${name}</div>`,
 });
 
 describe('SettingsView.vue', () => {

@@ -39,8 +39,9 @@ type VectorStore struct {
 // ResetCache clears all in-memory file ID mappings.
 func (s *VectorStore) ResetCache() {
 	s.fileIDMu.Lock()
-	defer s.fileIDMu.Unlock()
 	s.fileIDs = make(map[string]int64)
+	s.fileIDMu.Unlock()
+	s.vecCache.invalidate()
 }
 
 func (s *VectorStore) getCachedFileID(path string) (int64, bool) {
@@ -76,9 +77,9 @@ func NewVectorStore(projectID, projectSlug string) (*VectorStore, error) {
 
 	dbPath := filepath.Join(projectIndexDir, fmt.Sprintf("project-%s.db", projectSlug))
 
-	// Open with WAL mode for better concurrent access and busy timeout.
-	// We also enable foreign keys to support ON DELETE CASCADE.
-	db, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=ON")
+	// Open with WAL mode, immediate write transactions (avoiding lock-upgrade SQLITE_BUSY),
+	// busy timeout, and foreign keys for ON DELETE CASCADE.
+	db, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=ON&_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open vector database at %s: %w", dbPath, err)
 	}
@@ -93,6 +94,9 @@ func NewVectorStore(projectID, projectSlug string) (*VectorStore, error) {
 		db.Close()
 		return nil, fmt.Errorf("failed to run vector database migrations: %w", err)
 	}
+
+	// Ensure index on symbols(kind) exists for GetTodos queries.
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_symbols_kind ON symbols(kind)`)
 
 	return &VectorStore{
 		db:        db,
@@ -549,22 +553,34 @@ func (s *VectorStore) InsertOutlineNodes(fileID int64, nodes []*models.OutlineNo
 }
 
 func (s *VectorStore) insertOutlineNodes(tx *sql.Tx, fileID int64, nodes []*models.OutlineNode, parent sql.NullString) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	stmt, err := tx.Prepare(`
+		INSERT INTO outline_nodes (
+			id, file_id, parent_id, name, kind, start_line, end_line, position
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare outline node insert: %w", err)
+	}
+	defer stmt.Close()
+	return s.insertOutlineNodesWithStmt(stmt, fileID, nodes, parent)
+}
+
+func (s *VectorStore) insertOutlineNodesWithStmt(stmt *sql.Stmt, fileID int64, nodes []*models.OutlineNode, parent sql.NullString) error {
 	for idx, node := range nodes {
 		nodeID := node.ID
 		if strings.TrimSpace(nodeID) == "" {
 			nodeID = uuid.New().String()
 		}
-		if _, err := tx.Exec(`
-			INSERT INTO outline_nodes (
-				id, file_id, parent_id, name, kind, start_line, end_line, position
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, nodeID, fileID, parent, node.Name, node.Kind, node.StartLine, node.EndLine, idx); err != nil {
+		if _, err := stmt.Exec(nodeID, fileID, parent, node.Name, node.Kind, node.StartLine, node.EndLine, idx); err != nil {
 			return fmt.Errorf("failed to insert outline node %s: %w", nodeID, err)
 		}
 
 		if len(node.Children) > 0 {
 			nextParent := sql.NullString{String: nodeID, Valid: true}
-			if err := s.insertOutlineNodes(tx, fileID, node.Children, nextParent); err != nil {
+			if err := s.insertOutlineNodesWithStmt(stmt, fileID, node.Children, nextParent); err != nil {
 				return err
 			}
 		}
@@ -958,7 +974,16 @@ func (s *VectorStore) PurgeOrphanedVirtualFiles() (int64, error) {
 		return 0, fmt.Errorf("failed to purge orphaned virtual files: %w", err)
 	}
 
-	return result.RowsAffected()
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if rowsAffected > 0 {
+		s.fileIDMu.Lock()
+		s.fileIDs = make(map[string]int64)
+		s.fileIDMu.Unlock()
+	}
+	return rowsAffected, nil
 }
 
 // RemoveDirectoryAndArtifacts deletes all stored data for files within the given directory path.
@@ -975,11 +1000,13 @@ func (s *VectorStore) RemoveDirectoryAndArtifacts(dirPath string) (int64, error)
 	if !strings.HasSuffix(normalized, "/") {
 		normalized += "/"
 	}
+	// B-tree range upper bound: '/' (ASCII 47) + 1 == '0' (ASCII 48)
+	upperBound := normalized[:len(normalized)-1] + "0"
 
 	// Check if there are any files to remove before starting a transaction.
 	// This reduces lock contention in high-concurrency scenarios (e.g. wails build).
 	var hasFiles bool
-	err = s.db.QueryRow(`SELECT 1 FROM files WHERE path LIKE ? LIMIT 1`, normalized+"%").Scan(&hasFiles)
+	err = s.db.QueryRow(`SELECT 1 FROM files WHERE path >= ? AND path < ? LIMIT 1`, normalized, upperBound).Scan(&hasFiles)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	} else if err != nil {
@@ -1003,14 +1030,14 @@ func (s *VectorStore) RemoveDirectoryAndArtifacts(dirPath string) (int64, error)
 
 	// 2. Count non-virtual files that will be removed
 	var removedCount int64
-	err = tx.QueryRow(`SELECT COUNT(*) FROM files WHERE path LIKE ? AND is_virtual = 0`, normalized+"%").Scan(&removedCount)
+	err = tx.QueryRow(`SELECT COUNT(*) FROM files WHERE path >= ? AND path < ? AND is_virtual = 0`, normalized, upperBound).Scan(&removedCount)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count files for directory %s: %w", normalized, err)
 	}
 
 	// 3. Delete the directory entries and all Cascading children (chunks, symbols, etc.)
-	// We use LIKE to matches everything starting with the directory path.
-	if _, err := tx.Exec(`DELETE FROM files WHERE path LIKE ?`, normalized+"%"); err != nil {
+	// Range predicate uses idx_files_path B-tree index without LIKE wildcard issues.
+	if _, err := tx.Exec(`DELETE FROM files WHERE path >= ? AND path < ?`, normalized, upperBound); err != nil {
 		return 0, fmt.Errorf("failed to remove files for directory %s: %w", normalized, err)
 	}
 
@@ -1894,35 +1921,47 @@ func (s *VectorStore) GetOutlineNodes(ids []string) ([]*models.OutlineNode, erro
 		return nil, nil
 	}
 
-	placeholders := make([]string, len(ids))
-	args := make([]interface{}, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-
-	query := fmt.Sprintf(`
-		SELECT n.id, f.path, n.parent_id, n.name, n.kind, n.start_line, n.end_line, n.position
-		FROM outline_nodes n
-		JOIN files f ON f.pk = n.file_id
-		WHERE n.id IN (%s)
-	`, strings.Join(placeholders, ","))
-
-	rows, err := s.db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query outline nodes: %w", err)
-	}
-	defer rows.Close()
-
+	const batchSize = 500
 	var nodes []*models.OutlineNode
-	for rows.Next() {
-		n := &models.OutlineNode{}
-		var parentID sql.NullString
-		var position int
-		if err := rows.Scan(&n.ID, &n.FilePath, &parentID, &n.Name, &n.Kind, &n.StartLine, &n.EndLine, &position); err != nil {
-			return nil, err
+	for start := 0; start < len(ids); start += batchSize {
+		end := start + batchSize
+		if end > len(ids) {
+			end = len(ids)
 		}
-		nodes = append(nodes, n)
+		chunk := ids[start:end]
+		placeholders := s.makePlaceholders(len(chunk))
+		args := make([]interface{}, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+
+		query := fmt.Sprintf(`
+			SELECT n.id, f.path, n.parent_id, n.name, n.kind, n.start_line, n.end_line, n.position
+			FROM outline_nodes n
+			JOIN files f ON f.pk = n.file_id
+			WHERE n.id IN (%s)
+		`, placeholders)
+
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to query outline nodes: %w", err)
+		}
+
+		for rows.Next() {
+			n := &models.OutlineNode{}
+			var parentID sql.NullString
+			var position int
+			if err := rows.Scan(&n.ID, &n.FilePath, &parentID, &n.Name, &n.Kind, &n.StartLine, &n.EndLine, &position); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			nodes = append(nodes, n)
+		}
+		rowsErr := rows.Err()
+		_ = rows.Close()
+		if rowsErr != nil {
+			return nil, rowsErr
+		}
 	}
 	return nodes, nil
 }
@@ -2101,15 +2140,7 @@ func (s *VectorStore) GetTodos() (map[string][]string, error) {
 			return nil, fmt.Errorf("failed to scan todo: %w", err)
 		}
 
-		upperName := strings.ToUpper(name)
-		category := "OTHER"
-		for _, kw := range keywords {
-			if strings.HasPrefix(upperName, kw) {
-				category = kw
-				break
-			}
-		}
-
+		category := classifyTodoCategory(name, keywords)
 		categories[category] = append(categories[category], id)
 	}
 
@@ -2118,6 +2149,31 @@ func (s *VectorStore) GetTodos() (map[string][]string, error) {
 	}
 
 	return categories, nil
+}
+
+// classifyTodoCategory assigns a todo comment to a standard marker category
+// (FIXME, TODO, HACK, XXX, NOTE) after stripping leading comment/markdown
+// punctuation, falling back to inline "KEYWORD:" markers before OTHER.
+func classifyTodoCategory(name string, keywords []string) string {
+	trimmed := strings.ToUpper(strings.TrimLeft(name, " /*-#>*`\t\r\n"))
+	for _, kw := range keywords {
+		if strings.HasPrefix(trimmed, kw) {
+			if len(trimmed) == len(kw) {
+				return kw
+			}
+			next := trimmed[len(kw)]
+			if next == ':' || next == '(' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '-' {
+				return kw
+			}
+		}
+	}
+	upper := strings.ToUpper(name)
+	for _, kw := range keywords {
+		if strings.Contains(upper, kw+":") {
+			return kw
+		}
+	}
+	return "OTHER"
 }
 
 // GetSymbolUsagePaths retrieves all pairs of file paths (source and target) 
@@ -2215,80 +2271,99 @@ func (s *VectorStore) GetFileSemanticStats(paths []string) (map[string]FileSeman
 		return make(map[string]FileSemanticStats), nil
 	}
 
+	const batchSize = 500
 	results := make(map[string]FileSemanticStats)
-	placeholders := s.makePlaceholders(len(paths))
-	args := make([]interface{}, len(paths))
-	for i, p := range paths {
-		args[i] = p
-	}
 
-	// 1. Get lines from chunks table
-	queryChunks := `
-		SELECT f.path, MAX(CASE WHEN c.line_end < 0 THEN 0 ELSE c.line_end END)
-		FROM chunks c
-		JOIN files f ON f.pk = c.file_id
-		WHERE f.path IN (` + placeholders + `)
-		GROUP BY f.path
-	`
-
-	rowsChunks, err := s.db.Query(queryChunks, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query file semantic stats (chunks): %w", err)
-	}
-	defer rowsChunks.Close()
-
-	for rowsChunks.Next() {
-		var path string
-		var maxLine int
-		if err := rowsChunks.Scan(&path, &maxLine); err != nil {
-			return nil, err
+	for start := 0; start < len(paths); start += batchSize {
+		end := start + batchSize
+		if end > len(paths) {
+			end = len(paths)
 		}
-		
-		results[path] = FileSemanticStats{
-			Lines: maxLine,
+		chunk := paths[start:end]
+		placeholders := s.makePlaceholders(len(chunk))
+		args := make([]interface{}, len(chunk))
+		for i, p := range chunk {
+			args[i] = p
 		}
-	}
 
-	// 2. Get symbol counts and languages from symbols table
-	querySym := `
-		SELECT f.path, COUNT(*), GROUP_CONCAT(DISTINCT s.language)
-		FROM symbols s
-		JOIN files f ON f.pk = s.file_id
-		WHERE f.path IN (` + placeholders + `)
-		GROUP BY f.path
-	`
+		// 1. Get lines from chunks table
+		queryChunks := `
+			SELECT f.path, MAX(CASE WHEN c.line_end < 0 THEN 0 ELSE c.line_end END)
+			FROM chunks c
+			JOIN files f ON f.pk = c.file_id
+			WHERE f.path IN (` + placeholders + `)
+			GROUP BY f.path
+		`
 
-	rowsSym, err := s.db.Query(querySym, args...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query file semantic stats (symbols): %w", err)
-	}
-	defer rowsSym.Close()
-
-	for rowsSym.Next() {
-		var path string
-		var count int
-		var languages sql.NullString
-		if err := rowsSym.Scan(&path, &count, &languages); err != nil {
-			return nil, err
+		rowsChunks, err := s.db.Query(queryChunks, args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to query file semantic stats (chunks): %w", err)
 		}
-		
-		stats, ok := results[path]
-		if !ok {
-			stats = FileSemanticStats{}
-		}
-		stats.Symbols = count
-		
-		if languages.Valid && languages.String != "" {
-			for _, l := range strings.Split(languages.String, ",") {
-				lang := strings.TrimSpace(l)
-				if lang != "" {
-					stats.Languages = append(stats.Languages, lang)
-				}
+
+		for rowsChunks.Next() {
+			var path string
+			var maxLine int
+			if err := rowsChunks.Scan(&path, &maxLine); err != nil {
+				_ = rowsChunks.Close()
+				return nil, err
 			}
-			sort.Strings(stats.Languages)
+
+			results[path] = FileSemanticStats{
+				Lines: maxLine,
+			}
 		}
-		
-		results[path] = stats
+		if err := rowsChunks.Err(); err != nil {
+			_ = rowsChunks.Close()
+			return nil, err
+		}
+		_ = rowsChunks.Close()
+
+		// 2. Get symbol counts and languages from symbols table
+		querySym := `
+			SELECT f.path, COUNT(*), GROUP_CONCAT(DISTINCT s.language)
+			FROM symbols s
+			JOIN files f ON f.pk = s.file_id
+			WHERE f.path IN (` + placeholders + `)
+			GROUP BY f.path
+		`
+
+		rowsSym, err := s.db.Query(querySym, args...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to query file semantic stats (symbols): %w", err)
+		}
+
+		for rowsSym.Next() {
+			var path string
+			var count int
+			var languages sql.NullString
+			if err := rowsSym.Scan(&path, &count, &languages); err != nil {
+				_ = rowsSym.Close()
+				return nil, err
+			}
+
+			stats, ok := results[path]
+			if !ok {
+				stats = FileSemanticStats{}
+			}
+			stats.Symbols = count
+
+			if languages.Valid && languages.String != "" {
+				for _, l := range strings.Split(languages.String, ",") {
+					lang := strings.TrimSpace(l)
+					if lang != "" {
+						stats.Languages = append(stats.Languages, lang)
+					}
+				}
+				sort.Strings(stats.Languages)
+			}
+
+			results[path] = stats
+		}
+		if err := rowsSym.Err(); err != nil {
+			_ = rowsSym.Close()
+			return nil, err
+		}
+		_ = rowsSym.Close()
 	}
 
 	return results, nil

@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"CodeTextor/backend/pkg/models"
 	"CodeTextor/backend/pkg/utils"
@@ -177,9 +179,15 @@ func unzipArchive(src, dest string, filter []string) error {
 		// Flatten the path if it's a specific file we want (like DLLs)
 		targetPath := filepath.Join(dest, filepath.Base(f.Name))
 		if f.FileInfo().IsDir() {
-			os.MkdirAll(targetPath, 0755)
+			if err := os.MkdirAll(targetPath, 0755); err != nil {
+				rc.Close()
+				return err
+			}
 		} else {
-			os.MkdirAll(filepath.Dir(targetPath), 0755)
+			if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+				rc.Close()
+				return err
+			}
 			outFile, err := os.OpenFile(targetPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
 			if err != nil {
 				rc.Close()
@@ -295,8 +303,20 @@ func fileExists(path string) bool {
 	return !info.IsDir()
 }
 
+var downloadHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+	},
+}
+
 func downloadFileWithProgress(modelID, url, destination, stage string, progress DownloadProgressCallback) error {
-	resp, err := http.Get(url) // #nosec G107 -- user-provided URL expected
+	resp, err := downloadHTTPClient.Get(url) // #nosec G107 -- user-provided URL expected
 	if err != nil {
 		return fmt.Errorf("failed to download %s: %w", url, err)
 	}
@@ -448,6 +468,7 @@ func untarArchive(r io.Reader, target string) error {
 	}
 	defer gz.Close()
 
+	cleanTarget := filepath.Clean(target)
 	tr := tar.NewReader(gz)
 	for {
 		header, err := tr.Next()
@@ -458,7 +479,11 @@ func untarArchive(r io.Reader, target string) error {
 			return err
 		}
 
-		path := filepath.Join(target, header.Name)
+		path := filepath.Join(cleanTarget, header.Name)
+		rel, err := filepath.Rel(cleanTarget, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(header.Name) {
+			return fmt.Errorf("illegal file path in archive: %s", header.Name)
+		}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(path, 0755); err != nil {

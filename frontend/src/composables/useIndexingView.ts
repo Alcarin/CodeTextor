@@ -150,7 +150,9 @@ export function useIndexingView() {
     try {
       await backend.pauseIndexing(projectId);
     } catch (error: any) {
-      progress.value = { ...progress.value, status: previousStatus };
+      if (currentProject.value?.id === projectId && progress.value.status === 'paused') {
+        progress.value = { ...progress.value, status: previousStatus };
+      }
       toast.error(`Failed to pause indexing: ${error?.message || String(error)}`);
     } finally {
       isActionPending.value = false;
@@ -166,7 +168,9 @@ export function useIndexingView() {
     try {
       await backend.resumeIndexing(projectId);
     } catch (error: any) {
-      progress.value = { ...progress.value, status: previousStatus };
+      if (currentProject.value?.id === projectId && progress.value.status === 'indexing') {
+        progress.value = { ...progress.value, status: previousStatus };
+      }
       toast.error(`Failed to resume indexing: ${error?.message || String(error)}`);
     } finally {
       isActionPending.value = false;
@@ -185,7 +189,9 @@ export function useIndexingView() {
       await backend.stopIndexing(projectId);
       void loadProjectStats();
     } catch (error: any) {
-      progress.value = previousProgress;
+      if (currentProject.value?.id === projectId && progress.value.status === 'idle') {
+        progress.value = previousProgress;
+      }
       toast.error(`Failed to stop indexing: ${error?.message || String(error)}`);
     } finally {
       isActionPending.value = false;
@@ -214,6 +220,51 @@ export function useIndexingView() {
     await fetchIndexedFiles();
   };
 
+  let pendingProjectId: string | null = null;
+  const initializeProjectView = async (loadExtensions = false) => {
+    const targetId = currentProject.value?.id ?? null;
+    if (!targetId) return;
+    if (isInitializing.value) {
+      pendingProjectId = targetId;
+      return;
+    }
+
+    isInitializing.value = true;
+    try {
+      let nextId: string | null = targetId;
+      while (nextId) {
+        const iterationId: string = nextId;
+        pendingProjectId = null;
+        await refreshCurrentProject();
+        await loadProjectStats();
+        const activeId = currentProject.value?.id ?? null;
+        if (!activeId) return;
+        if (pendingProjectId || activeId !== iterationId) {
+          nextId = pendingProjectId ?? activeId;
+          continue;
+        }
+        const nextProgress = await backend.getIndexingProgress(activeId);
+        if (pendingProjectId || currentProject.value?.id !== iterationId) {
+          nextId = pendingProjectId ?? currentProject.value?.id ?? null;
+          continue;
+        }
+        progress.value = nextProgress;
+        await fetchIndexedFiles();
+        if (loadExtensions) {
+          supportedExtensions.value = (await backend.getSupportedExtensions()) || [];
+          loadExtensions = false;
+        }
+        const latestId = currentProject.value?.id ?? null;
+        nextId =
+          pendingProjectId || (latestId && latestId !== iterationId)
+            ? (pendingProjectId ?? latestId)
+            : null;
+      }
+    } finally {
+      isInitializing.value = false;
+    }
+  };
+
   onMounted(async () => {
     progressEventOff = onBackendEvent('project:status', (payload: any) => {
       if (!payload?.projectId || !currentProject.value) return;
@@ -237,18 +288,7 @@ export function useIndexingView() {
     });
 
     if (!currentProject.value) return;
-    isInitializing.value = true;
-    try {
-      await refreshCurrentProject();
-      await loadProjectStats();
-      if (!currentProject.value) return;
-
-      progress.value = await backend.getIndexingProgress(currentProject.value.id);
-      await fetchIndexedFiles();
-      supportedExtensions.value = (await backend.getSupportedExtensions()) || [];
-    } finally {
-      isInitializing.value = false;
-    }
+    await initializeProjectView(true);
   });
 
   onBeforeUnmount(() => {
@@ -257,19 +297,10 @@ export function useIndexingView() {
   });
 
   watch(currentProject, async (project, previous) => {
-    if (isInitializing.value) return;
     if (project && (!previous || project.id !== previous.id)) {
-      isInitializing.value = true;
-      try {
-        await refreshCurrentProject();
-        await loadProjectStats();
-        if (!currentProject.value) return;
-        progress.value = await backend.getIndexingProgress(currentProject.value.id);
-        await fetchIndexedFiles();
-      } finally {
-        isInitializing.value = false;
-      }
+      await initializeProjectView(false);
     } else if (!project) {
+      pendingProjectId = null;
       progress.value = { totalFiles: 0, processedFiles: 0, currentFile: '', status: 'idle' };
       indexedFiles.value = [];
       projectStats.value = null;

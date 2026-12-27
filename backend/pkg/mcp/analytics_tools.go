@@ -171,6 +171,9 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			if err != nil {
 				return nil, compactTextOutput{}, err
 			}
+			if d == nil {
+				return nil, compactTextOutput{}, fmt.Errorf("project detailed stats unavailable")
+			}
 			return nil, compactTextOutput{Result: formatOverviewReport(basic, d)}, nil
 
 		case "directories":
@@ -178,7 +181,11 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			if err != nil {
 				return nil, compactTextOutput{}, err
 			}
-			fmt.Fprintf(&b, "DIR prefix=%q count=%d\nName | Type | Files | Symbols | Chunks | Size\n", input.Prefix, len(dirs))
+			totalDirs := len(dirs)
+			if len(dirs) > limit {
+				dirs = dirs[:limit]
+			}
+			fmt.Fprintf(&b, "DIR prefix=%q total=%d count=%d\nName | Type | Files | Symbols | Chunks | Size\n", input.Prefix, totalDirs, len(dirs))
 			for _, d := range dirs {
 				typ := "file"
 				if d.IsDir {
@@ -195,6 +202,9 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			page, err := m.projectService.GetTopSymbolsPage(projectID, scope, offset, limit)
 			if err != nil {
 				return nil, compactTextOutput{}, err
+			}
+			if page == nil {
+				return nil, compactTextOutput{}, fmt.Errorf("top symbols unavailable")
 			}
 			fmt.Fprintf(&b, "TOP_SYMBOLS scope=%s total=%d offset=%d count=%d\nName | Kind | Calls | Scope | Location\n", scope, page.Total, offset, len(page.Items))
 			for _, s := range page.Items {
@@ -214,6 +224,9 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			if err != nil {
 				return nil, compactTextOutput{}, err
 			}
+			if page == nil {
+				return nil, compactTextOutput{}, fmt.Errorf("top files unavailable")
+			}
 			fmt.Fprintf(&b, "TOP_FILES sort=%s total=%d offset=%d count=%d\nPath | Lines | Symbols | Chunks | Size\n", sortBy, page.Total, offset, len(page.Items))
 			for _, f := range page.Items {
 				fmt.Fprintf(&b, "%s | %d | %d | %d | %s\n", f.Path, f.Lines, f.Symbols, f.Chunks, formatCompactBytes(f.SizeBytes))
@@ -224,8 +237,15 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			if err != nil {
 				return nil, compactTextOutput{}, err
 			}
-			fmt.Fprintf(&b, "FAN_OUT count=%d\nName | Kind | Targets | Location\n", len(d.TopFanOutSymbols))
-			for _, s := range d.TopFanOutSymbols {
+			if d == nil {
+				return nil, compactTextOutput{}, fmt.Errorf("fan-out stats unavailable")
+			}
+			fanOut := d.TopFanOutSymbols
+			if len(fanOut) > limit {
+				fanOut = fanOut[:limit]
+			}
+			fmt.Fprintf(&b, "FAN_OUT count=%d\nName | Kind | Targets | Location\n", len(fanOut))
+			for _, s := range fanOut {
 				fmt.Fprintf(&b, "%s | %s | %d | %s:%d\n", s.Name, s.Kind, s.Calls, s.FilePath, s.Line)
 			}
 
@@ -234,8 +254,15 @@ func (m *Manager) handleProjectAnalytics(boundProjectID string) sdkmcp.ToolHandl
 			if err != nil {
 				return nil, compactTextOutput{}, err
 			}
-			fmt.Fprintf(&b, "DEPS count=%d\nSource -> Target | Calls\n", len(d.ModuleDependencies))
-			for _, dep := range d.ModuleDependencies {
+			if d == nil {
+				return nil, compactTextOutput{}, fmt.Errorf("dependency stats unavailable")
+			}
+			deps := d.ModuleDependencies
+			if len(deps) > limit {
+				deps = deps[:limit]
+			}
+			fmt.Fprintf(&b, "DEPS count=%d\nSource -> Target | Calls\n", len(deps))
+			for _, dep := range deps {
 				fmt.Fprintf(&b, "%s -> %s | %d\n", dep.Source, dep.Target, dep.Count)
 			}
 

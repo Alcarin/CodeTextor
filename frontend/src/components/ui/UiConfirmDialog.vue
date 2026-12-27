@@ -37,8 +37,9 @@ function onCancel() {
     :open="open"
     :title="title"
     :description="description"
+    :prevent-close="loading"
     size="sm"
-    @update:open="(val) => { emit('update:open', val); if (!val) emit('cancel'); }"
+    @update:open="(val) => { if (!val && loading) return; emit('update:open', val); if (!val) emit('cancel'); }"
   >
     <slot />
 
