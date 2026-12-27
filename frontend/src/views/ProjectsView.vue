@@ -134,7 +134,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="w-full space-y-5 p-6">
+  <div class="@container w-full space-y-5 p-6">
     <ProjectsToolbar
       v-model:view-mode="viewMode"
       :has-projects="projects.length > 0"
@@ -169,7 +169,7 @@ onUnmounted(() => {
       </UiEmptyState>
     </div>
 
-    <div v-else-if="viewMode === 'grid'" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div v-else-if="viewMode === 'grid'" class="grid grid-cols-1 gap-4 @[640px]:grid-cols-2 @[1040px]:grid-cols-3">
       <ProjectCard
         v-for="project in projects"
         :key="project.id"

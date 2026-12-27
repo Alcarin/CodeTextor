@@ -169,7 +169,7 @@ const sankeyOption = computed<EChartsCoreOption>(() => {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-4 @[820px]:grid-cols-2">
     <UiCard>
       <template #header>
         <h3 class="text-sm font-semibold text-text-primary">Complexity Hotspots</h3>

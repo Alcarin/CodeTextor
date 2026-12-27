@@ -60,7 +60,7 @@ const { settingsSection, goBack } = useNavigation();
 </script>
 
 <template>
-  <div class="w-full space-y-6 p-6">
+  <div class="@container w-full space-y-6 p-6">
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-4">
       <div class="flex items-center gap-3">
         <UiButton variant="ghost" size="sm" aria-label="Go back" @click="goBack">
@@ -76,15 +76,15 @@ const { settingsSection, goBack } = useNavigation();
       </p>
     </div>
 
-    <div class="flex flex-col gap-6 lg:flex-row">
-      <aside aria-label="Settings sections" class="shrink-0 lg:w-64">
-        <nav class="flex flex-row gap-4 overflow-x-auto lg:flex-col lg:gap-5">
+    <div class="flex flex-col gap-6 @[1400px]:flex-row">
+      <aside aria-label="Settings sections" class="shrink-0 @[1400px]:w-64">
+        <nav class="flex flex-row gap-4 overflow-x-auto @[1400px]:flex-col @[1400px]:gap-5">
           <div
             v-for="group in sectionGroups"
             :key="group.label"
-            class="flex flex-row gap-1 lg:flex-col"
+            class="flex flex-row gap-1 @[1400px]:flex-col"
           >
-            <p class="hidden px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted lg:block">
+            <p class="hidden px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted @[1400px]:block">
               {{ group.label }}
             </p>
             <button
@@ -122,7 +122,7 @@ const { settingsSection, goBack } = useNavigation();
               </span>
               <span class="min-w-0">
                 <span class="block text-sm font-medium">{{ section.label }}</span>
-                <span class="hidden text-[11px] text-text-muted lg:block">
+                <span class="hidden text-[11px] text-text-muted @[1400px]:block">
                   {{ section.description }}
                 </span>
               </span>

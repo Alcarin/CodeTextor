@@ -188,4 +188,25 @@ describe('App.vue', () => {
     expect(navigateToMock).toHaveBeenCalledWith('settings');
     expect(wrapper.find('[data-testid="settings-view-mock"]').exists()).toBe(true);
   });
+
+  it('toggles desktop sidebar collapsed state and persists preference', async () => {
+    window.localStorage.clear();
+    const wrapper = mountComponent();
+    await flushPromises();
+
+    const sidebar = wrapper.get('aside[aria-label="Primary navigation"]');
+    expect(sidebar.classes()).toContain('w-56');
+
+    await wrapper.get('button[aria-label="Collapse sidebar"]').trigger('click');
+    await flushPromises();
+
+    expect(sidebar.classes()).toContain('w-12');
+    expect(window.localStorage.getItem('codetextor:sidebar-collapsed')).toBe('true');
+
+    await wrapper.get('button[aria-label="Expand sidebar"]').trigger('click');
+    await flushPromises();
+
+    expect(sidebar.classes()).toContain('w-56');
+    expect(window.localStorage.getItem('codetextor:sidebar-collapsed')).toBe('false');
+  });
 });

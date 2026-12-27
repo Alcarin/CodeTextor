@@ -22,17 +22,22 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="overflow-x-auto rounded-md border border-border-subtle bg-surface-panel shadow-sm">
+  <div
+    tabindex="0"
+    role="region"
+    aria-label="Projects list"
+    class="@container overflow-x-auto rounded-md border border-border-subtle bg-surface-panel shadow-sm"
+  >
     <table class="w-full border-collapse text-left text-xs">
       <thead>
         <tr class="border-b border-border-subtle bg-surface-sidebar/70 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-          <th class="px-4 py-3">Status</th>
-          <th class="px-4 py-3">Name</th>
-          <th class="px-4 py-3">Model</th>
-          <th class="w-40 px-4 py-3">Progress</th>
-          <th class="px-4 py-3">Created</th>
-          <th class="px-4 py-3">Last Indexed</th>
-          <th class="px-4 py-3 text-right">Actions</th>
+          <th class="px-3 py-3 @[760px]:px-4">Status</th>
+          <th class="px-3 py-3 @[760px]:px-4">Name</th>
+          <th class="hidden px-3 py-3 @[800px]:table-cell @[760px]:px-4">Model</th>
+          <th class="w-28 px-3 py-3 @[700px]:w-40 @[760px]:px-4">Progress</th>
+          <th class="hidden px-3 py-3 @[960px]:table-cell @[760px]:px-4">Created</th>
+          <th class="hidden px-3 py-3 @[640px]:table-cell @[760px]:px-4">Last Indexed</th>
+          <th class="px-3 py-3 text-right @[760px]:px-4">Actions</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-border-subtle">
@@ -44,21 +49,21 @@ const emit = defineEmits<{
             currentProjectId === project.id && 'bg-accent-subtle/40',
           ]"
         >
-          <td class="px-4 py-3">
+          <td class="px-3 py-3 @[760px]:px-4">
             <UiBadge v-if="project.isIndexing" variant="warning" size="sm">Indexing</UiBadge>
             <UiBadge v-else-if="currentProjectId === project.id" variant="accent" size="sm">
               Active
             </UiBadge>
             <UiBadge v-else variant="neutral" size="sm">Idle</UiBadge>
           </td>
-          <td class="px-4 py-3">
+          <td class="px-3 py-3 @[760px]:px-4">
             <div class="flex items-center gap-2">
               <Folder class="h-4 w-4 shrink-0 text-accent-hover" aria-hidden="true" />
               <span class="font-medium text-text-primary">{{ project.name }}</span>
             </div>
           </td>
           <td
-            class="max-w-[180px] px-4 py-3 font-mono text-text-secondary"
+            class="hidden max-w-[180px] px-3 py-3 font-mono text-text-secondary @[800px]:table-cell @[760px]:px-4"
             :title="
               project.config?.embeddingModelInfo
                 ? `${getEmbeddingEngineMeta(project.config.embeddingModelInfo.backend, project.config.embeddingModelInfo.sourceType).label} · ${project.config.embeddingModelInfo.displayName || project.config.embeddingModel}`
@@ -82,23 +87,23 @@ const emit = defineEmits<{
               </span>
             </div>
           </td>
-          <td class="px-4 py-3">
+          <td class="px-3 py-3 @[760px]:px-4">
             <UiProgressBar
               :value="(project.stats?.indexingProgress || 0) * 100"
               :variant="project.isIndexing ? 'warning' : 'accent'"
             />
           </td>
-          <td class="px-4 py-3 text-text-secondary">
+          <td class="hidden px-3 py-3 whitespace-nowrap text-text-secondary @[960px]:table-cell @[760px]:px-4">
             {{ formatRelativeDate(project.createdAt) }}
           </td>
-          <td class="px-4 py-3 text-text-secondary">
+          <td class="hidden px-3 py-3 whitespace-nowrap text-text-secondary @[640px]:table-cell @[760px]:px-4">
             {{
               project.stats?.lastIndexedAtUnix
                 ? formatRelativeDate(project.stats.lastIndexedAtUnix)
                 : 'Never'
             }}
           </td>
-          <td class="px-4 py-3">
+          <td class="px-3 py-3 @[760px]:px-4">
             <div class="flex items-center justify-end gap-1.5">
               <UiButton
                 variant="primary"

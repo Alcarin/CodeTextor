@@ -23,9 +23,13 @@ const emit = defineEmits<{
 }>();
 
 const getFileName = (relativePath: string) => {
-  const parts = (relativePath || '').split('/');
+  const parts = (relativePath || '').split(/[\\/]/);
   return parts[parts.length - 1] || relativePath;
 };
+
+// Keep each folder segment attached to its trailing slash so <wbr> wraps cleanly between folders.
+const splitPathSegments = (relativePath: string): string[] =>
+  (relativePath || '').match(/[^\\/]+[\\/]?|[\\/]+/g) ?? [relativePath];
 
 const formatTimestamp = (timestamp: number) =>
   timestamp ? new Date(timestamp * 1000).toLocaleString() : '—';
@@ -75,51 +79,61 @@ const formatTimestamp = (timestamp: number) =>
       <span>Loading file metadata…</span>
     </div>
 
-    <div v-else-if="files.length > 0" class="overflow-x-auto">
+    <div
+      v-else-if="files.length > 0"
+      tabindex="0"
+      role="region"
+      aria-label="Indexed files"
+      class="@container overflow-x-auto"
+    >
       <table class="w-full border-collapse text-left text-xs">
         <thead>
           <tr class="border-b border-border-subtle bg-surface-sidebar/60 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-            <th class="cursor-pointer px-4 py-2.5 select-none hover:text-text-primary" @click="emit('sort', 'path')">
+            <th class="cursor-pointer px-3 py-2.5 select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'path')">
               <span class="inline-flex items-center gap-1">
                 File Path
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'path'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="px-4 py-2.5">Languages</th>
-            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'symbols')">
+            <th class="hidden px-3 py-2.5 @[640px]:table-cell @[820px]:px-4">Languages</th>
+            <th class="cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'symbols')">
               <span class="inline-flex items-center gap-1">
                 Symbols
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'symbols'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'lines')">
+            <th class="cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[820px]:px-4" @click="emit('sort', 'lines')">
               <span class="inline-flex items-center gap-1">
                 Lines
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lines'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="cursor-pointer px-4 py-2.5 text-right select-none hover:text-text-primary" @click="emit('sort', 'size')">
+            <th class="hidden cursor-pointer px-3 py-2.5 text-right select-none hover:text-text-primary @[780px]:table-cell @[820px]:px-4" @click="emit('sort', 'size')">
               <span class="inline-flex items-center gap-1">
                 Size
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'size'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="cursor-pointer px-4 py-2.5 select-none hover:text-text-primary" @click="emit('sort', 'lastModified')">
+            <th class="hidden cursor-pointer px-3 py-2.5 select-none hover:text-text-primary @[920px]:table-cell @[820px]:px-4" @click="emit('sort', 'lastModified')">
               <span class="inline-flex items-center gap-1">
                 Last Modified
                 <component :is="sortOrder === 1 ? ArrowUp : ArrowDown" v-if="sortKey === 'lastModified'" class="h-3 w-3" />
               </span>
             </th>
-            <th class="px-4 py-2.5 text-right">Inspect</th>
+            <th class="px-3 py-2.5 text-right @[820px]:px-4">Inspect</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border-subtle">
           <tr v-for="file in files" :key="file.path" class="transition-colors hover:bg-surface-elevated/60">
-            <td class="px-4 py-2.5">
-              <div class="font-medium text-text-primary">{{ getFileName(file.path) }}</div>
-              <div class="font-mono text-[11px] text-text-muted">{{ file.path }}</div>
+            <td class="min-w-[160px] px-3 py-2.5 @[820px]:px-4">
+              <div class="font-medium text-text-primary break-words">{{ getFileName(file.path) }}</div>
+              <div class="font-mono text-[11px] leading-snug text-text-muted break-words">
+                <template v-for="(segment, idx) in splitPathSegments(file.path)" :key="idx">
+                  {{ segment }}<wbr v-if="idx < splitPathSegments(file.path).length - 1" />
+                </template>
+              </div>
             </td>
-            <td class="px-4 py-2.5">
+            <td class="hidden px-3 py-2.5 @[640px]:table-cell @[820px]:px-4">
               <div class="flex flex-wrap gap-1">
                 <UiBadge v-for="lang in file.languages" :key="lang" variant="info" size="sm">
                   {{ lang }}
@@ -127,11 +141,11 @@ const formatTimestamp = (timestamp: number) =>
                 <span v-if="!file.languages?.length" class="text-text-muted">text</span>
               </div>
             </td>
-            <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.symbols }}</td>
-            <td class="px-4 py-2.5 text-right font-mono text-text-primary">{{ file.lines }}</td>
-            <td class="px-4 py-2.5 text-right font-mono text-text-secondary">{{ file.size }}</td>
-            <td class="px-4 py-2.5 text-text-secondary">{{ formatTimestamp(file.lastModified) }}</td>
-            <td class="px-4 py-2.5 text-right">
+            <td class="px-3 py-2.5 text-right font-mono text-text-primary whitespace-nowrap @[820px]:px-4">{{ file.symbols }}</td>
+            <td class="px-3 py-2.5 text-right font-mono text-text-primary whitespace-nowrap @[820px]:px-4">{{ file.lines }}</td>
+            <td class="hidden px-3 py-2.5 text-right font-mono text-text-secondary whitespace-nowrap @[780px]:table-cell @[820px]:px-4">{{ file.size }}</td>
+            <td class="hidden px-3 py-2.5 text-text-secondary whitespace-nowrap @[920px]:table-cell @[820px]:px-4">{{ formatTimestamp(file.lastModified) }}</td>
+            <td class="px-3 py-2.5 text-right whitespace-nowrap @[820px]:px-4">
               <div class="inline-flex items-center gap-1">
                 <button
                   type="button"
@@ -149,7 +163,7 @@ const formatTimestamp = (timestamp: number) =>
                   @click="emit('openOutline', file.path)"
                 >
                   <FolderTree class="h-3 w-3" aria-hidden="true" />
-                  <span>Outline</span>
+                  <span class="hidden @[820px]:inline">Outline</span>
                 </button>
                 <button
                   type="button"
@@ -160,7 +174,7 @@ const formatTimestamp = (timestamp: number) =>
                   @click="emit('openChunks', file.path)"
                 >
                   <Blocks class="h-3 w-3" aria-hidden="true" />
-                  <span>Chunks</span>
+                  <span class="hidden @[820px]:inline">Chunks</span>
                 </button>
               </div>
             </td>

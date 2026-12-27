@@ -4,6 +4,8 @@ import {
   Blocks,
   FolderKanban,
   ListTree,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plug,
   Search,
   Settings,
@@ -16,6 +18,7 @@ import type { Component } from 'vue';
 import type { ViewName } from '../../composables/useNavigation';
 import type { Project } from '../../types';
 import ProjectSelector from '../ProjectSelector.vue';
+import SidebarNavButton from './SidebarNavButton.vue';
 
 interface NavItem {
   view: ViewName;
@@ -42,11 +45,13 @@ const props = defineProps<{
   currentView: ViewName;
   projectFormTarget?: Project | null;
   mobileOpen: boolean;
+  collapsed?: boolean;
 }>();
 
 const emit = defineEmits<{
   navigate: [view: ViewName];
   closeMobile: [];
+  toggleCollapse: [];
 }>();
 
 onKeyStroke('Escape', () => {
@@ -74,73 +79,81 @@ function handleNavigate(view: ViewName) {
 <template>
   <aside
     aria-label="Primary navigation"
-    class="app-sidebar hidden w-56 shrink-0 flex-col border-r border-border-subtle bg-surface-sidebar md:flex"
+    :class="[
+      'app-sidebar hidden shrink-0 flex-col overflow-x-hidden border-r border-border-subtle bg-surface-sidebar md:flex',
+      collapsed ? 'w-12' : 'w-56',
+    ]"
   >
-    <div class="space-y-1 p-2.5">
-      <button
+    <div :class="collapsed ? 'flex flex-col items-center gap-1 p-2' : 'space-y-1 p-2.5'">
+      <SidebarNavButton
         v-for="item in globalItems"
         :key="item.view"
-        type="button"
-        :aria-current="isActive(item.view) ? 'page' : undefined"
-        :class="[
-          'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer',
-          isActive(item.view)
-            ? 'bg-accent-subtle text-accent-hover'
-            : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-        ]"
+        :icon="item.icon"
+        :label="item.label"
+        :active="isActive(item.view)"
+        :collapsed="collapsed"
         @click="handleNavigate(item.view)"
-      >
-        <component :is="item.icon" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span class="truncate">{{ item.label }}</span>
-      </button>
+      />
     </div>
 
-    <div class="flex flex-1 flex-col overflow-y-auto border-t border-border-subtle p-2.5">
-      <p class="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-        Active Project
-      </p>
+    <div
+      :class="[
+        'flex flex-1 flex-col overflow-y-auto overflow-x-hidden border-t border-border-subtle',
+        collapsed ? 'items-center gap-1 p-2' : 'p-2.5',
+      ]"
+    >
+      <template v-if="!collapsed">
+        <p class="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+          Active Project
+        </p>
 
-      <ProjectSelector class="mb-2.5 w-full" />
+        <ProjectSelector class="mb-2.5 w-full" />
+      </template>
 
-      <div v-if="currentProject" class="space-y-1">
-        <button
+      <ProjectSelector v-else mode="modal" class="mb-1" />
+
+      <div v-if="currentProject" :class="collapsed ? 'flex flex-col items-center gap-1' : 'space-y-1'">
+        <SidebarNavButton
           v-for="item in projectItems"
           :key="item.view"
-          type="button"
-          :aria-current="isActive(item.view) ? 'page' : undefined"
-          :class="[
-            'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer',
-            isActive(item.view)
-              ? 'bg-accent-subtle text-accent-hover'
-              : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-          ]"
+          :icon="item.icon"
+          :label="item.label"
+          :active="isActive(item.view)"
+          :collapsed="collapsed"
           @click="handleNavigate(item.view)"
-        >
-          <component :is="item.icon" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span class="truncate">{{ item.label }}</span>
-        </button>
+        />
       </div>
 
-      <p v-else class="px-2 py-2 text-[11px] leading-relaxed text-text-muted">
+      <p v-else-if="!collapsed" class="px-2 py-2 text-[11px] leading-relaxed text-text-muted">
         Select a project to inspect files, search, outline, and stats.
       </p>
     </div>
 
-    <div class="border-t border-border-subtle p-2.5">
+    <div
+      :class="[
+        'border-t border-border-subtle',
+        collapsed ? 'flex flex-col items-center gap-1 p-2' : 'flex items-center gap-1 p-2.5',
+      ]"
+    >
+      <div :class="collapsed ? '' : 'min-w-0 flex-1'">
+        <SidebarNavButton
+          :icon="Settings"
+          label="Settings"
+          aria-label="Application settings"
+          :active="currentView === 'settings'"
+          :collapsed="collapsed"
+          @click="handleNavigate('settings')"
+        />
+      </div>
       <button
         type="button"
-        aria-label="Application settings"
-        :aria-current="currentView === 'settings' ? 'page' : undefined"
-        :class="[
-          'flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-xs font-medium transition-colors cursor-pointer',
-          currentView === 'settings'
-            ? 'bg-accent-subtle text-accent-hover'
-            : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-        ]"
-        @click="handleNavigate('settings')"
+        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-text-muted transition-colors hover:bg-surface-elevated hover:text-text-primary cursor-pointer"
+        @click="emit('toggleCollapse')"
       >
-        <Settings class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Settings</span>
+        <PanelLeftOpen v-if="collapsed" class="h-3.5 w-3.5" aria-hidden="true" />
+        <PanelLeftClose v-else class="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </div>
   </aside>
@@ -168,22 +181,15 @@ function handleNavigate(view: ViewName) {
       </div>
 
       <div class="space-y-1 p-2.5">
-        <button
+        <SidebarNavButton
           v-for="item in globalItems"
           :key="item.view"
-          type="button"
-          :aria-current="isActive(item.view) ? 'page' : undefined"
-          :class="[
-            'flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm font-medium transition-colors cursor-pointer',
-            isActive(item.view)
-              ? 'bg-accent-subtle text-accent-hover'
-              : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-          ]"
+          :icon="item.icon"
+          :label="item.label"
+          :active="isActive(item.view)"
+          mobile
           @click="handleNavigate(item.view)"
-        >
-          <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span class="truncate">{{ item.label }}</span>
-        </button>
+        />
       </div>
 
       <div class="flex flex-1 flex-col overflow-y-auto border-t border-border-subtle p-2.5">
@@ -194,22 +200,15 @@ function handleNavigate(view: ViewName) {
         <ProjectSelector class="mb-2.5 w-full" />
 
         <div v-if="currentProject" class="space-y-1">
-          <button
+          <SidebarNavButton
             v-for="item in projectItems"
             :key="item.view"
-            type="button"
-            :aria-current="isActive(item.view) ? 'page' : undefined"
-            :class="[
-              'flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm font-medium transition-colors cursor-pointer',
-              isActive(item.view)
-                ? 'bg-accent-subtle text-accent-hover'
-                : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-            ]"
+            :icon="item.icon"
+            :label="item.label"
+            :active="isActive(item.view)"
+            mobile
             @click="handleNavigate(item.view)"
-          >
-            <component :is="item.icon" class="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ item.label }}</span>
-          </button>
+          />
         </div>
 
         <p v-else class="px-2 py-2 text-xs leading-relaxed text-text-muted">
@@ -218,19 +217,13 @@ function handleNavigate(view: ViewName) {
       </div>
 
       <div class="border-t border-border-subtle p-2.5">
-        <button
-          type="button"
-          :class="[
-            'flex w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm font-medium transition-colors cursor-pointer',
-            currentView === 'settings'
-              ? 'bg-accent-subtle text-accent-hover'
-              : 'text-text-secondary hover:bg-surface-elevated hover:text-text-primary',
-          ]"
+        <SidebarNavButton
+          :icon="Settings"
+          label="Settings"
+          :active="currentView === 'settings'"
+          mobile
           @click="handleNavigate('settings')"
-        >
-          <Settings class="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Settings</span>
-        </button>
+        />
       </div>
     </aside>
   </div>

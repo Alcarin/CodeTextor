@@ -9,7 +9,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <div class="grid grid-cols-1 gap-4 @[820px]:grid-cols-2">
     <UiCard>
       <template #header>
         <div class="flex items-center gap-2">

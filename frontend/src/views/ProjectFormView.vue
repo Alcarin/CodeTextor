@@ -119,7 +119,7 @@ async function handleConfirmModelChange() {
 </script>
 
 <template>
-  <div class="w-full space-y-6 p-6">
+  <div class="@container w-full space-y-6 p-6">
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-4">
       <div>
         <h1 class="text-lg font-semibold text-text-primary">
@@ -149,7 +149,7 @@ async function handleConfirmModelChange() {
       </div>
     </div>
 
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+    <div class="grid grid-cols-1 gap-6 @[860px]:grid-cols-2">
       <ProjectBasicFields
         v-model:name="projectName"
         v-model:slug="projectSlug"

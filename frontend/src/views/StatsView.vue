@@ -23,7 +23,7 @@ const {
 </script>
 
 <template>
-  <div class="w-full space-y-5 p-6">
+  <div class="@container w-full space-y-5 p-6">
     <UiCard v-if="!currentProject">
       <UiEmptyState
         title="No Project Selected"

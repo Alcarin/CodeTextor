@@ -3,13 +3,11 @@ import { Download } from '@lucide/vue';
 import { computed } from 'vue';
 import {
   cleanModelDisplayName,
-  getEmbeddingEngineMeta,
   isFastEmbedModel,
 } from '../../lib/embeddingEngine';
 import { formatBytes } from '../../lib/formatters';
 import type { EmbeddingModelInfo } from '../../types';
 import { UiBadge, UiButton, UiProgressBar } from '../ui';
-import EngineIcon from './EngineIcon.vue';
 
 const props = defineProps<{
   model: EmbeddingModelInfo;
@@ -26,10 +24,6 @@ const emit = defineEmits<{
 
 const cleanDisplayName = computed(() =>
   cleanModelDisplayName(props.model.displayName, props.model.id)
-);
-
-const engineMeta = computed(() =>
-  getEmbeddingEngineMeta(props.model.backend, props.model.sourceType)
 );
 
 const isFastEmbed = computed(() =>
@@ -62,13 +56,11 @@ const qualityVariant = computed(() => {
 
 <template>
   <tr class="model-item border-b border-border-subtle transition-colors last:border-b-0 hover:bg-surface-sidebar/60">
-    <td class="px-3 py-3 align-middle">
-      <div class="flex flex-wrap items-center gap-1.5" :title="model.id">
-        <EngineIcon
-          :engine="engineMeta.key"
-          class="h-4 w-4 shrink-0 text-text-muted"
-          show-title
-        />
+    <td class="px-2.5 py-3 align-middle @[760px]:px-3">
+      <div
+        class="flex flex-wrap items-center gap-1.5"
+        :title="model.description ? `${model.id} — ${model.description}` : model.id"
+      >
         <strong class="whitespace-nowrap text-xs font-semibold text-text-primary">
           {{ cleanDisplayName }}
         </strong>
@@ -84,43 +76,43 @@ const qualityVariant = computed(() => {
       />
     </td>
 
-    <td class="max-w-[280px] px-3 py-3 align-middle text-[11px] leading-snug text-text-secondary">
+    <td class="hidden min-w-[180px] max-w-[300px] px-2.5 py-3 align-middle text-[11px] leading-snug text-text-secondary @[1020px]:table-cell @[760px]:px-3">
       {{ model.description || '—' }}
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle text-xs text-text-secondary">
+    <td class="whitespace-nowrap px-2.5 py-3 align-middle text-xs text-text-secondary @[760px]:px-3">
       <UiBadge v-if="model.isMultilingual" variant="info" size="sm">Multi</UiBadge>
       <span v-else>EN</span>
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-xs text-text-primary">
+    <td class="whitespace-nowrap px-2.5 py-3 align-middle font-mono text-xs text-text-primary @[760px]:px-3">
       {{ model.dimension }}d
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-xs text-text-secondary">
+    <td class="hidden whitespace-nowrap px-2.5 py-3 align-middle font-mono text-xs text-text-secondary @[780px]:table-cell @[760px]:px-3">
       {{ formattedContext }}
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-xs text-text-secondary">
+    <td class="hidden whitespace-nowrap px-2.5 py-3 align-middle font-mono text-xs text-text-secondary @[700px]:table-cell @[760px]:px-3">
       {{ formattedDisk }}
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-xs text-text-secondary">
+    <td class="whitespace-nowrap px-2.5 py-3 align-middle font-mono text-xs text-text-secondary @[760px]:px-3">
       {{ formattedRam }}
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle font-mono text-xs text-text-secondary">
+    <td class="hidden whitespace-nowrap px-2.5 py-3 align-middle font-mono text-xs text-text-secondary @[940px]:table-cell @[760px]:px-3">
       {{ formattedLatency }}
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 align-middle">
+    <td class="hidden whitespace-nowrap px-2.5 py-3 align-middle @[860px]:table-cell @[760px]:px-3">
       <UiBadge v-if="model.codeQuality" :variant="qualityVariant" size="sm">
         {{ model.codeQuality }}
       </UiBadge>
       <span v-else class="text-xs text-text-muted">—</span>
     </td>
 
-    <td class="whitespace-nowrap px-3 py-3 text-right align-middle">
+    <td class="whitespace-nowrap px-2.5 py-3 text-right align-middle @[760px]:px-3">
       <UiBadge v-if="model.downloadStatus === 'ready'" variant="success" size="sm">
         Ready
       </UiBadge>

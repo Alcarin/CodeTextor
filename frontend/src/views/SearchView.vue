@@ -68,7 +68,7 @@ const copySelectedChunk = async () => {
 </script>
 
 <template>
-  <div class="w-full space-y-5 p-6">
+  <div class="@container w-full space-y-5 p-6">
     <UiCard>
       <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
         <UiFormField label="Search Query" for-id="query" class="flex-1">
@@ -124,8 +124,8 @@ const copySelectedChunk = async () => {
         </span>
       </div>
 
-      <div v-if="hasResults" class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div :class="selectedChunk ? 'space-y-2 lg:col-span-5' : 'space-y-2 lg:col-span-12'">
+      <div v-if="hasResults" class="grid grid-cols-1 gap-4 @[960px]:grid-cols-12">
+        <div :class="selectedChunk ? 'space-y-2 @[960px]:col-span-5' : 'space-y-2 @[960px]:col-span-12'">
           <SearchResultCard
             v-for="chunk in searchResults.chunks"
             :key="chunk.id"
@@ -135,7 +135,7 @@ const copySelectedChunk = async () => {
           />
         </div>
 
-        <UiCard v-if="selectedChunk" padding="none" class="lg:col-span-7">
+        <UiCard v-if="selectedChunk" padding="none" class="@[960px]:col-span-7">
           <template #header>
             <div class="min-w-0">
               <h4 class="truncate text-sm font-semibold text-text-primary">

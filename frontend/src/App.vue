@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useIntervalFn } from '@vueuse/core';
+import { useIntervalFn, useLocalStorage } from '@vueuse/core';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Toaster } from 'vue-sonner';
 import { onBackendEvent } from './api/events';
@@ -27,6 +27,7 @@ const projectStats = ref<ProjectStats | null>(null);
 const mcpStatus = ref<MCPServerStatus | null>(null);
 const appVersion = ref('');
 const mobileMenuOpen = ref(false);
+const sidebarCollapsed = useLocalStorage('codetextor:sidebar-collapsed', false);
 let statusUnsubscribe: (() => void) | null = null;
 
 navigateTo('projects');
@@ -124,12 +125,14 @@ onUnmounted(() => {
         :current-view="currentView"
         :project-form-target="projectFormTarget"
         :mobile-open="mobileMenuOpen"
+        :collapsed="sidebarCollapsed"
         @navigate="handleNavigate"
         @close-mobile="mobileMenuOpen = false"
+        @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
       />
 
       <!-- Right margin keeps the vertical scrollbar clear of the frameless window resize edge on Windows -->
-      <main class="app-main mr-2 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <main class="app-main mr-2 min-w-0 flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]">
         <component :is="currentComponent" />
       </main>
     </div>

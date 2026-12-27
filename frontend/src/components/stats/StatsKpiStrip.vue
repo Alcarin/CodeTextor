@@ -75,7 +75,7 @@ const metrics = computed(() => {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+  <div class="grid grid-cols-1 gap-3 @[420px]:grid-cols-2 @[720px]:grid-cols-3 @[1120px]:grid-cols-6">
     <UiCard v-for="metric in metrics" :key="metric.label" class="transition-colors hover:border-border-default">
       <div class="flex items-start gap-3">
         <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent-subtle text-accent-hover">

@@ -141,7 +141,7 @@ const formatRelative = (unixSeconds: number): string => {
       </div>
     </UiCard>
 
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+    <div class="grid grid-cols-1 gap-4 @[980px]:grid-cols-3">
       <UiCard>
         <template #header>
           <div class="flex items-center gap-2"><Flame class="h-4 w-4 text-warning-text" aria-hidden="true" /><h3 class="text-sm font-semibold text-text-primary">Most-Called Symbols</h3></div>
@@ -210,7 +210,7 @@ const formatRelative = (unixSeconds: number): string => {
         <div class="flex items-center gap-2"><Clock class="h-4 w-4 text-accent-hover" aria-hidden="true" /><h3 class="text-sm font-semibold text-text-primary">Recently Analyzed Files</h3></div>
         <span class="font-mono text-[11px] text-text-muted">Live SQLite updates</span>
       </template>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="grid grid-cols-1 gap-2 @[420px]:grid-cols-2 @[760px]:grid-cols-4">
         <div v-for="file in detailed.recentFiles" :key="file.path" class="rounded-sm border border-border-subtle bg-surface-sidebar/60 px-3 py-2 text-xs">
           <p class="truncate font-mono font-medium text-text-primary" :title="file.path">{{ file.path.split('/').pop() || file.path }}</p>
           <p class="truncate text-[10px] text-text-muted">{{ file.path }}</p>

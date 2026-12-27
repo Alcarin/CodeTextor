@@ -210,23 +210,20 @@ onBeforeUnmount(() => {
 
       <UiEmptyState v-else-if="filteredModels.length === 0" :title="meta.empty" compact />
 
-      <div
-        v-else
-        class="overflow-x-auto rounded-sm border border-border-subtle bg-surface-panel"
-      >
+      <div v-else tabindex="0" role="region" :aria-label="meta.title" class="@container overflow-x-auto rounded-sm border border-border-subtle bg-surface-panel">
         <table class="w-full border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-border-subtle bg-surface-sidebar text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-              <th class="px-3 py-2">Model</th>
-              <th class="px-3 py-2">Description</th>
-              <th class="px-3 py-2">Language</th>
-              <th class="px-3 py-2">Dim</th>
-              <th class="px-3 py-2">Context</th>
-              <th class="px-3 py-2">Disk</th>
-              <th class="px-3 py-2">RAM</th>
-              <th class="px-3 py-2">Latency</th>
-              <th class="px-3 py-2">Quality</th>
-              <th class="px-3 py-2 text-right">Status</th>
+              <th class="px-2.5 py-2 @[760px]:px-3">Model</th>
+              <th class="hidden px-2.5 py-2 @[1020px]:table-cell @[760px]:px-3">Description</th>
+              <th class="px-2.5 py-2 @[760px]:px-3">Language</th>
+              <th class="px-2.5 py-2 @[760px]:px-3">Dim</th>
+              <th class="hidden px-2.5 py-2 @[780px]:table-cell @[760px]:px-3">Context</th>
+              <th class="hidden px-2.5 py-2 @[700px]:table-cell @[760px]:px-3">Disk</th>
+              <th class="px-2.5 py-2 @[760px]:px-3">RAM</th>
+              <th class="hidden px-2.5 py-2 @[940px]:table-cell @[760px]:px-3">Latency</th>
+              <th class="hidden px-2.5 py-2 @[860px]:table-cell @[760px]:px-3">Quality</th>
+              <th class="px-2.5 py-2 text-right @[760px]:px-3">Status</th>
             </tr>
           </thead>
           <tbody>
