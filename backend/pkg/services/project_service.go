@@ -134,7 +134,9 @@ type ProjectService struct {
 	indexerManager    *indexing.Manager
 	vectorStores      map[string]*store.VectorStore
 	mu                sync.Mutex
-	eventEmitter      func(string, interface{})
+	eventEmitter       func(string, interface{})
+	indexesWatcherStop chan struct{}
+	knownProjects      map[string]string
 	modelDownloader   *embedding.Downloader
 	coordinator       *EmbeddingCoordinator
 	enableONNXRuntime   bool
@@ -232,6 +234,8 @@ func NewProjectService(ctx context.Context, emitters ...func(string, interface{}
 		}
 	}()
 
+	service.startIndexesWatcher()
+
 	return service, nil
 }
 
@@ -241,6 +245,7 @@ func (s *ProjectService) initializeAutoIndexing() error {
 	if err != nil {
 		return fmt.Errorf("failed to list projects: %w", err)
 	}
+	s.setKnownProjects(projects)
 
 	for _, project := range projects {
 		if project.Config.ContinuousIndexing {
@@ -350,6 +355,7 @@ func (s *ProjectService) CreateProject(req CreateProjectRequest) (*models.Projec
 		return nil, err
 	}
 	vs.Close()
+	s.recordKnownProject(project.ID, project.Name)
 
 	return project, nil
 }
@@ -410,8 +416,8 @@ func (s *ProjectService) ListProjects() ([]*models.Project, error) {
 			continue
 		}
 
-		// Hydrate statistics and indexing status
-		stats, err := s.GetProjectStats(project.ID)
+		// Hydrate statistics and indexing status without re-running migrations or metadata loads
+		stats, err := s.getProjectStatsForProject(project)
 		if err == nil && stats != nil {
 			project.Stats = stats
 			// Sync overall indexing state
@@ -547,6 +553,7 @@ func (s *ProjectService) DeleteProject(projectID string) error {
 		return fmt.Errorf("failed to remove project database after retries: %w", removeErr)
 	}
 
+	s.removeKnownProject(projectID)
 	if err := s.clearSelectedProjectIfMatches(projectID); err != nil {
 		log.Printf("Failed to clear selected project: %v", err)
 	}
@@ -714,16 +721,19 @@ func (s *ProjectService) SetProjectIndexing(projectID string, enabled bool) erro
 
 // GetVectorStore returns or creates the cached vector store for a project.
 func (s *ProjectService) GetVectorStore(projectID string) (*store.VectorStore, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// 1. Resolve the project first to get the canonical ID (slug).
+	// Resolve the project first to get the canonical ID (slug).
 	// This prevents multiple VectorStore instances for the same project due to casing.
 	project, err := s.GetProject(projectID)
 	if err != nil {
 		return nil, err
 	}
-	canonicalID := project.ID
+
+	return s.getOrCreateVectorStore(project.ID)
+}
+
+func (s *ProjectService) getOrCreateVectorStore(canonicalID string) (*store.VectorStore, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if vs, ok := s.vectorStores[canonicalID]; ok {
 		return vs, nil
@@ -2582,7 +2592,11 @@ func (s *ProjectService) GetProjectStats(projectID string) (*models.ProjectStats
 		return nil, fmt.Errorf("failed to get project: %w", err)
 	}
 
-	vectorStore, err := s.GetVectorStore(projectID)
+	return s.getProjectStatsForProject(project)
+}
+
+func (s *ProjectService) getProjectStatsForProject(project *models.Project) (*models.ProjectStats, error) {
+	vectorStore, err := s.getOrCreateVectorStore(project.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get vector store: %w", err)
 	}
@@ -2593,7 +2607,7 @@ func (s *ProjectService) GetProjectStats(projectID string) (*models.ProjectStats
 	}
 
 	// Check if the project is currently indexing or has recent progress in RAM
-	progress, found := s.indexerManager.GetIndexingProgress(projectID)
+	progress, found := s.indexerManager.GetIndexingProgress(project.ID)
 	if found {
 		stats.IsIndexing = progress.Status == models.IndexingStatusIndexing || progress.Status == models.IndexingStatusLinking
 		if progress.Status == models.IndexingStatusLinking && progress.LinkingTotal > 0 {
@@ -2871,6 +2885,7 @@ func (s *ProjectService) FindTodos(projectID string) (*models.FindTodosResponse,
 }
 
 func (s *ProjectService) Close() error {
+	s.stopIndexesWatcher()
 	var firstErr error
 	s.mu.Lock()
 	// Stop all active indexers first

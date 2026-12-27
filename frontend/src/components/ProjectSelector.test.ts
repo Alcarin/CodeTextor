@@ -89,4 +89,26 @@ describe('ProjectSelector.vue', () => {
     await items[1].trigger('click');
     expect(setCurrentProjectMock).toHaveBeenCalledWith(projects[0]);
   });
+
+  it('keeps cached projects visible instead of showing a spinner while refreshing', async () => {
+    const projects = [
+      { id: 'p1', name: 'Project 1', description: '', createdAt: Date.now() / 1000, updatedAt: Date.now() / 1000, isIndexing: false, expectedFiles: 0, processedFiles: 0, config: createMockConfig('/p1'), convertValues: () => {} },
+    ];
+    let resolveRefresh!: (val: typeof projects) => void;
+    vi.mocked(backend.listProjects)
+      .mockResolvedValueOnce(projects)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveRefresh = resolve; })
+      );
+
+    const wrapper = mount(ProjectSelector);
+    await flushPromises();
+
+    await wrapper.find('.selector-title').trigger('click');
+    expect(wrapper.text()).toContain('Project 1');
+    expect(wrapper.text()).not.toContain('Loading projects...');
+
+    resolveRefresh(projects);
+    await flushPromises();
+  });
 });

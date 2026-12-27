@@ -143,6 +143,6 @@ onUnmounted(() => {
       @open-mcp-settings="openSettings('mcp')"
     />
 
-    <Toaster theme="dark" position="bottom-right" rich-colors />
+    <Toaster theme="dark" position="bottom-right" :offset="{ bottom: 40 }" rich-colors />
   </div>
 </template>

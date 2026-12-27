@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Check, ChevronDown, Folder, FolderKanban } from '@lucide/vue';
 import { onClickOutside, onKeyStroke } from '@vueuse/core';
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
+import { toast } from 'vue-sonner';
 import { backend } from '../api/backend';
+import { onBackendEvent } from '../api/events';
 import { useCurrentProject } from '../composables/useCurrentProject';
 import { useNavigation } from '../composables/useNavigation';
 import type { Project } from '../types';
@@ -25,6 +27,7 @@ onKeyStroke('Escape', () => {
 });
 
 const loadProjects = async () => {
+  if (loading.value) return;
   loading.value = true;
   try {
     projects.value = await backend.listProjects();
@@ -56,8 +59,27 @@ const toggleDropdown = () => {
   }
 };
 
+let unsubscribeProjectsChanged: (() => void) | null = null;
+
 onMounted(() => {
   loadProjects();
+  unsubscribeProjectsChanged = onBackendEvent('projects:changed', (payload: any) => {
+    loadProjects();
+    if (Array.isArray(payload?.added)) {
+      for (const name of payload.added) {
+        toast.info(`Project detected on disk: ${name}`);
+      }
+    }
+    if (Array.isArray(payload?.removed)) {
+      for (const name of payload.removed) {
+        toast.info(`Project removed from disk: ${name}`);
+      }
+    }
+  });
+});
+
+onUnmounted(() => {
+  unsubscribeProjectsChanged?.();
 });
 </script>
 
@@ -87,7 +109,7 @@ onMounted(() => {
       role="listbox"
       class="dropdown-menu absolute left-0 top-full z-[var(--z-dropdown)] mt-1.5 w-64 overflow-hidden rounded-md border border-border-default bg-surface-elevated shadow-lg"
     >
-      <div v-if="loading" class="flex items-center gap-2 px-3 py-3 text-xs text-text-secondary">
+      <div v-if="loading && projects.length === 0" class="flex items-center gap-2 px-3 py-3 text-xs text-text-secondary">
         <UiSpinner size="xs" />
         <span>Loading projects...</span>
       </div>

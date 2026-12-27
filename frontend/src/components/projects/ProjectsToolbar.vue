@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { LayoutGrid, List, Plus, RefreshCw } from '@lucide/vue';
+import { LayoutGrid, List, Plus } from '@lucide/vue';
 import { UiButton } from '../ui';
 
 defineProps<{
-  isLoading: boolean;
   hasProjects: boolean;
 }>();
 
@@ -11,7 +10,6 @@ const viewMode = defineModel<'grid' | 'table'>('viewMode', { required: true });
 
 const emit = defineEmits<{
   create: [];
-  refresh: [];
 }>();
 </script>
 
@@ -26,10 +24,6 @@ const emit = defineEmits<{
       >
         <Plus class="h-4 w-4" aria-hidden="true" />
         <span>Create New Project</span>
-      </UiButton>
-      <UiButton variant="secondary" :disabled="isLoading" @click="emit('refresh')">
-        <RefreshCw :class="['h-4 w-4', isLoading && 'animate-spin']" aria-hidden="true" />
-        <span>{{ isLoading ? 'Refreshing…' : 'Refresh' }}</span>
       </UiButton>
     </div>
 

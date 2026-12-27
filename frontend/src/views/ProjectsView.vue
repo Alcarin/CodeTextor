@@ -23,6 +23,7 @@ const showDeleteConfirm = ref(false);
 const projectToDelete = ref<Project | null>(null);
 const viewMode = useStorage<'grid' | 'table'>('codetextor_projects_view_mode', 'grid');
 let unsubscribeStatus: (() => void) | null = null;
+let unsubscribeProjectsChanged: (() => void) | null = null;
 
 const loadProjects = async () => {
   isLoading.value = true;
@@ -110,10 +111,14 @@ onMounted(() => {
       }
     }
   });
+  unsubscribeProjectsChanged = onBackendEvent('projects:changed', () => {
+    loadProjects();
+  });
 });
 
 onUnmounted(() => {
   unsubscribeStatus?.();
+  unsubscribeProjectsChanged?.();
 });
 </script>
 
@@ -121,10 +126,8 @@ onUnmounted(() => {
   <div class="w-full space-y-5 p-6">
     <ProjectsToolbar
       v-model:view-mode="viewMode"
-      :is-loading="isLoading"
       :has-projects="projects.length > 0"
       @create="openCreateForm"
-      @refresh="loadProjects"
     />
 
     <div

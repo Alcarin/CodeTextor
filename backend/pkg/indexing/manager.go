@@ -138,3 +138,15 @@ func (m *Manager) IsProjectIndexing(projectID string) bool {
 	_, exists := m.projectIndexers[projectID]
 	return exists
 }
+
+// HasActiveIndexer returns true if the project has a running indexer or active file watcher.
+func (m *Manager) HasActiveIndexer(projectID string) bool {
+	m.mu.Lock()
+	indexer, exists := m.projectIndexers[projectID]
+	m.mu.Unlock()
+	if !exists {
+		return false
+	}
+	status := indexer.GetProgress().Status
+	return status == models.IndexingStatusIndexing || status == models.IndexingStatusLinking || status == models.IndexingStatusIdle
+}
