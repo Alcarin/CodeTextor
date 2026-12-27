@@ -9,6 +9,7 @@ package mcp
 import (
 	"CodeTextor/backend/pkg/config"
 	"CodeTextor/backend/pkg/models"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,9 +19,12 @@ import (
 	"strings"
 )
 
+//go:embed assets/logo.png
+var pluginLogoPNG []byte
+
 // PluginTemplateVersion tracks the schema/content version of generated plugins and skills.
 // Bump this independently of the app version whenever SKILL.md, AGENTS.md, or plugin structure changes.
-const PluginTemplateVersion = "1.0.0"
+const PluginTemplateVersion = "1.1.0"
 
 const pluginMetaFileName = ".codetextor-meta.json"
 
@@ -34,7 +38,13 @@ type pluginMetadata struct {
 }
 
 type antigravityPluginManifest struct {
-	Name string `json:"name"`
+	Name             string   `json:"name"`
+	DisplayName      string   `json:"displayName,omitempty"`
+	Description      string   `json:"description,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	Logo             string   `json:"logo,omitempty"`
+	Author           string   `json:"author,omitempty"`
+	SuggestedPrompts []string `json:"suggestedPrompts,omitempty"`
 }
 
 type antigravityMCPConfig struct {
@@ -64,6 +74,7 @@ func IsLocalHost(host string) bool {
 // InstallAntigravityPlugin creates or updates a workspace plugin under
 // <project.Config.RootPath>/.agents/plugins/codetextor-<slug>/ containing:
 //   - plugin.json
+//   - assets/logo.png
 //   - mcp_config.json (bound to /mcp/<project.ID>)
 //   - rules/AGENTS.md (compact always-on guardrail)
 //   - skills/codetextor/SKILL.md (progressive-disclosure workflow playbook)
@@ -101,7 +112,24 @@ func (m *Manager) InstallAntigravityPlugin(project *models.Project) (*models.Ant
 	relativePath := filepath.ToSlash(filepath.Join(".agents", "plugins", pluginName))
 	pluginDir := filepath.Join(rootPath, ".agents", "plugins", pluginName)
 
-	manifestBytes, err := json.MarshalIndent(antigravityPluginManifest{Name: pluginName}, "", "  ")
+	displayLabel := strings.TrimSpace(project.Name)
+	if displayLabel == "" {
+		displayLabel = project.ID
+	}
+	manifest := antigravityPluginManifest{
+		Name:        pluginName,
+		DisplayName: fmt.Sprintf("CodeTextor (%s)", displayLabel),
+		Description: fmt.Sprintf("Local semantic and AST code indexer for %s via CodeTextor MCP (outline, symbol search, call graphs, and impact analysis).", displayLabel),
+		Version:     PluginTemplateVersion,
+		Logo:        "assets/logo.png",
+		Author:      "CodeTextor",
+		SuggestedPrompts: []string{
+			fmt.Sprintf("Map the architecture and main entry points of %s using CodeTextor", displayLabel),
+			"Find all references and call graph for a symbol before refactoring",
+			"Search for TODO/FIXME comments and high-coupling hotspots in the codebase",
+		},
+	}
+	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal plugin.json: %w", err)
 	}
@@ -133,6 +161,7 @@ func (m *Manager) InstallAntigravityPlugin(project *models.Project) (*models.Ant
 		data []byte
 	}{
 		{rel: "plugin.json", data: manifestBytes},
+		{rel: filepath.Join("assets", "logo.png"), data: pluginLogoPNG},
 		{rel: "mcp_config.json", data: mcpConfigBytes},
 		{rel: pluginMetaFileName, data: metaBytes},
 		{rel: filepath.Join("rules", "AGENTS.md"), data: []byte(ruleContent)},

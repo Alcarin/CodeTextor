@@ -123,6 +123,7 @@ const installPlugin = async () => {
         <p class="text-[11px] text-text-muted">
           Generates <code class="font-mono text-accent-hover">{{ pluginRelativePath }}/</code> with
           <code class="font-mono">plugin.json</code>,
+          <code class="font-mono">assets/logo.png</code>,
           <code class="font-mono">mcp_config.json</code> (<code class="font-mono">{{ projectServerUrl }}</code>),
           <code class="font-mono">rules/AGENTS.md</code>, and
           <code class="font-mono">skills/codetextor/SKILL.md</code>.

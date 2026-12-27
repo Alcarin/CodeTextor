@@ -65,8 +65,8 @@ func TestInstallAntigravityPlugin(t *testing.T) {
 	if res.ServerURL != "http://127.0.0.1:3031/mcp/my_Project! 1" {
 		t.Fatalf("unexpected serverURL: %q", res.ServerURL)
 	}
-	if len(res.Files) != 5 {
-		t.Fatalf("expected 5 written files (incl. metadata), got %d: %v", len(res.Files), res.Files)
+	if len(res.Files) != 6 {
+		t.Fatalf("expected 6 written files (incl. logo and metadata), got %d: %v", len(res.Files), res.Files)
 	}
 	if res.TemplateVersion != PluginTemplateVersion {
 		t.Fatalf("templateVersion = %q, want %q", res.TemplateVersion, PluginTemplateVersion)
@@ -83,6 +83,25 @@ func TestInstallAntigravityPlugin(t *testing.T) {
 	}
 	if manifest.Name != res.PluginName {
 		t.Fatalf("manifest.Name = %q, want %q", manifest.Name, res.PluginName)
+	}
+	if manifest.DisplayName != "CodeTextor (My Project)" {
+		t.Fatalf("manifest.DisplayName = %q, want %q", manifest.DisplayName, "CodeTextor (My Project)")
+	}
+	if manifest.Version != PluginTemplateVersion {
+		t.Fatalf("manifest.Version = %q, want %q", manifest.Version, PluginTemplateVersion)
+	}
+	if manifest.Logo != "assets/logo.png" {
+		t.Fatalf("manifest.Logo = %q, want %q", manifest.Logo, "assets/logo.png")
+	}
+	if manifest.Author != "CodeTextor" {
+		t.Fatalf("manifest.Author = %q, want %q", manifest.Author, "CodeTextor")
+	}
+	if len(manifest.SuggestedPrompts) != 3 {
+		t.Fatalf("expected 3 suggestedPrompts, got %d", len(manifest.SuggestedPrompts))
+	}
+	logoInfo, err := os.Stat(filepath.Join(res.PluginDir, "assets", "logo.png"))
+	if err != nil || logoInfo.Size() == 0 {
+		t.Fatalf("expected non-empty assets/logo.png, err=%v", err)
 	}
 
 	// Validate mcp_config.json uses clean "mcp" server key
